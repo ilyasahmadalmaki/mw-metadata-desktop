@@ -62,8 +62,8 @@ export function SettingsPage() {
   }
 
   const defaultExportDir = appInfo
-    ? `${appInfo.documentsPath}${appInfo.platform === 'win32' ? '\\' : '/'}MW Metadata Desktop`
-    : 'Documents/MW Metadata Desktop'
+    ? `${appInfo.documentsPath}${appInfo.platform === 'win32' ? '\\' : '/'}Bringas Metadata`
+    : 'Documents/Bringas Metadata'
 
   return (
     <ModuleShell title="Settings" description="Theme, export folder, bulk limits, and service status.">

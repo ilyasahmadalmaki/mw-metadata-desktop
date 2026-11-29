@@ -29,6 +29,7 @@ import type {
   DownloaderSearchEntry,
 } from '../../shared/mwApi'
 import { ModuleShell } from '../components/ModuleShell'
+import { TimeRangeSlider } from '../components/TimeRangeSlider'
 import { mw } from '../lib/mw'
 
 const inputClass =
@@ -58,16 +59,17 @@ function formatCount(n: number | null): string {
   return n.toLocaleString('en-US')
 }
 
-/** Parse "mm:ss", "hh:mm:ss", or plain seconds into seconds. Null when invalid. */
-function parseTimeInput(value: string): number | null {
-  const trimmed = value.trim()
-  if (trimmed === '') return null
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
-  const parts = trimmed.split(':').map((p) => Number(p))
-  if (parts.some((p) => !Number.isFinite(p) || p < 0)) return null
-  if (parts.length === 2) return parts[0] * 60 + parts[1]
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
-  return null
+function formatBytes(bytes: number | null): string {
+  if (bytes === null) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB']
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`
 }
 
 export function DownloaderPage() {
@@ -81,8 +83,8 @@ export function DownloaderPage() {
   const [mode, setMode] = useState<'video' | 'audio'>('video')
   const [videoFormatId, setVideoFormatId] = useState('best')
   const [audioFormatId, setAudioFormatId] = useState('')
-  const [rangeStart, setRangeStart] = useState('')
-  const [rangeEnd, setRangeEnd] = useState('')
+  const [rangeStartSeconds, setRangeStartSeconds] = useState<number | null>(null)
+  const [rangeEndSeconds, setRangeEndSeconds] = useState<number | null>(null)
   const [subtitles, setSubtitles] = useState(false)
   const [subtitleLang, setSubtitleLang] = useState('en')
   const [outputFormat, setOutputFormat] = useState<DownloadOutputFormat>('auto')
@@ -119,6 +121,8 @@ export function DownloaderPage() {
     setProgress(null)
     setSavedPath(null)
     setSearchResults([])
+    setRangeStartSeconds(null)
+    setRangeEndSeconds(null)
     try {
       const result = await mw().downloadInfo(trimmed)
       setInfo(result)
@@ -151,16 +155,9 @@ export function DownloaderPage() {
 
   const startDownload = async () => {
     if (!info || !selectedFormat) return
-    const startSeconds = parseTimeInput(rangeStart)
-    const endSeconds = parseTimeInput(rangeEnd)
-    if (rangeStart.trim() !== '' && startSeconds === null) {
-      setError('Start time is not a valid time (use mm:ss).')
-      return
-    }
-    if (rangeEnd.trim() !== '' && endSeconds === null) {
-      setError('End time is not a valid time (use mm:ss).')
-      return
-    }
+    // The slider clamps both ends, so these guards are belt-and-braces.
+    const startSeconds = rangeStartSeconds
+    const endSeconds = rangeEndSeconds
     if (startSeconds !== null && endSeconds !== null && endSeconds <= startSeconds) {
       setError('End time must be after the start time.')
       return
@@ -433,33 +430,26 @@ export function DownloaderPage() {
               </button>
               {showMore && (
                 <div className="mt-3 space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400" htmlFor="dl-range-start">
-                        Time range — start (mm:ss)
-                      </label>
-                      <input
-                        id="dl-range-start"
-                        className={inputClass}
-                        placeholder="00:00"
-                        value={rangeStart}
-                        onChange={(e) => setRangeStart(e.target.value)}
+                  <div>
+                    <span className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      Time range — drag the handles, or click the track
+                    </span>
+                    {info.durationSeconds !== null ? (
+                      <TimeRangeSlider
+                        durationSeconds={info.durationSeconds}
+                        startSeconds={rangeStartSeconds}
+                        endSeconds={rangeEndSeconds}
+                        onChange={(s, e) => {
+                          setRangeStartSeconds(s)
+                          setRangeEndSeconds(e)
+                        }}
                         disabled={downloading}
                       />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400" htmlFor="dl-range-end">
-                        Time range — end (mm:ss)
-                      </label>
-                      <input
-                        id="dl-range-end"
-                        className={inputClass}
-                        placeholder={info.durationSeconds !== null ? formatDuration(info.durationSeconds) : 'mm:ss'}
-                        value={rangeEnd}
-                        onChange={(e) => setRangeEnd(e.target.value)}
-                        disabled={downloading}
-                      />
-                    </div>
+                    ) : (
+                      <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                        Duration unknown — time range is unavailable for this video.
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-4">
                     <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
@@ -538,25 +528,51 @@ export function DownloaderPage() {
                 <Download className="h-5 w-5 animate-pulse text-violet-500" />
               )}
               <p className="text-sm font-medium text-zinc-900 dark:text-zinc-50">{progress.message}</p>
-              {(progress.status === 'downloading' || progress.status === 'merging') && (
-                <span className="ml-auto text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                  {progress.percent.toFixed(1)}%
-                </span>
-              )}
             </div>
-            {(progress.status === 'downloading' || progress.status === 'merging') && (
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
+            {/* Progress bar — visible from the moment Download is clicked,
+                not only once bytes start flowing: the 'starting' phase
+                (player challenge, format setup) can take a while with
+                nothing to count yet, so it shows an animated bar at 0%. */}
+            {downloading && (
+              <>
+                <div className="mt-3 flex items-baseline justify-between gap-2">
+                  <span
+                    id="dl-progress-percent"
+                    className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50"
+                  >
+                    {progress.status === 'starting' ? '0%' : `${progress.percent.toFixed(1)}%`}
+                  </span>
+                  <span className="text-right text-xs text-zinc-500 dark:text-zinc-400">
+                    {progress.downloadedBytes !== null && progress.totalBytes !== null
+                      ? `${formatBytes(progress.downloadedBytes)} of ${formatBytes(progress.totalBytes)}`
+                      : progress.totalBytes !== null
+                        ? `Total ${formatBytes(progress.totalBytes)}`
+                        : progress.status === 'starting'
+                          ? 'Preparing download…'
+                          : ''}
+                    {progress.speedLabel ? ` · ${progress.speedLabel}` : ''}
+                    {progress.etaLabel ? ` · ETA ${progress.etaLabel}` : ''}
+                  </span>
+                </div>
                 <div
-                  className="h-full rounded-full bg-violet-600 transition-all"
-                  style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
-                />
-              </div>
-            )}
-            {progress.status === 'downloading' && (
-              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                {progress.speedLabel ? `${progress.speedLabel} · ` : ''}
-                {progress.etaLabel ? `ETA ${progress.etaLabel}` : ''}
-              </p>
+                  id="dl-progress"
+                  className="mt-2 h-3 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10"
+                >
+                  <div
+                    id="dl-progress-bar"
+                    className={`h-full rounded-full transition-all ${
+                      progress.status === 'starting'
+                        ? 'w-1/3 animate-pulse bg-violet-500'
+                        : 'bg-violet-600'
+                    }`}
+                    style={
+                      progress.status === 'starting'
+                        ? undefined
+                        : { width: `${Math.min(100, Math.max(0, progress.percent))}%` }
+                    }
+                  />
+                </div>
+              </>
             )}
             {done && progress.filePath && (
               <p className="mt-2 break-all text-xs text-zinc-500 dark:text-zinc-400">

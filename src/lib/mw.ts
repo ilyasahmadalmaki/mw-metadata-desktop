@@ -5,7 +5,7 @@
  */
 export function mw(): Window['mw'] {
   if (typeof window === 'undefined' || !window.mw) {
-    throw new Error('MW bridge is not available — this page must run inside MW Metadata Desktop.')
+    throw new Error('MW bridge is not available — this page must run inside BRINGAS METADATA.')
   }
   return window.mw
 }

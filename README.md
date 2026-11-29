@@ -1,4 +1,4 @@
-# MW Metadata Desktop
+# BRINGAS METADATA
 
 A modern Windows desktop app built on the original **MW Metadata** engine by
 mattwright324 (`youtube-metadata`, MIT © 2020 Matthew Wright). The original

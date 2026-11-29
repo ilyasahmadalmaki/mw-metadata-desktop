@@ -118,7 +118,7 @@ export interface AppInfo {
 
 export interface AppSettings {
   theme: ThemeMode
-  /** Export directory. Empty string = app default (Documents/MW Metadata Desktop). */
+  /** Export directory. Empty string = app default (Documents/Bringas Metadata). */
   exportDir: string
   /** Bulk concurrency, 1-5. Enforced by the Phase 3 pipeline. */
   bulkConcurrency: number

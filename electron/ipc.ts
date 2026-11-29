@@ -196,7 +196,7 @@ async function checkServiceStatus(): Promise<ServiceStatus> {
 
 function getAppInfo(): AppInfo {
   return {
-    name: 'MW Metadata Desktop',
+    name: 'BRINGAS METADATA',
     version: app.getVersion(),
     electron: process.versions.electron ?? '',
     chrome: process.versions.chrome ?? '',
@@ -480,7 +480,7 @@ export function registerIpc(win: BrowserWindow): void {
     const picked = await dialog.showOpenDialog(win, {
       properties: ['openFile'],
       filters: [
-        { name: 'MW Metadata exports', extensions: ['zip', 'json', 'txt', 'csv'] },
+        { name: 'BRINGAS METADATA exports', extensions: ['zip', 'json', 'txt', 'csv'] },
         { name: 'All files', extensions: ['*'] },
       ],
     })

@@ -63,10 +63,10 @@ export function Sidebar() {
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold leading-tight text-zinc-900 dark:text-zinc-50">
-            MW Metadata
+            BRINGAS METADATA
           </p>
           <p className="text-[11px] font-medium uppercase tracking-widest text-violet-600 dark:text-violet-400">
-            Desktop · v{appInfo?.version ?? '0.2.0'}
+            v{appInfo?.version ?? '0.2.0'}
           </p>
         </div>
       </div>

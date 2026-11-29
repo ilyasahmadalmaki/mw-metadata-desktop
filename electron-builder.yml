@@ -1,6 +1,6 @@
 # electron-builder config (draft — packaging is verified in Phase 6).
 appId: com.hydra.mwmetadata
-productName: MW Metadata Desktop
+productName: BRINGAS METADATA
 copyright: Copyright © 2026 HYDRA TEAM BRINGAS — original engine © 2020 Matthew Wright (MIT)
 directories:
   output: release

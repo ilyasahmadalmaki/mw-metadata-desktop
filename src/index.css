@@ -41,3 +41,48 @@
 .no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Dual-thumb time range slider (Downloader): two overlapping range inputs,
+   the thumbs are the only interactive part — the track is a plain div. */
+.dual-range {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: none;
+  background: transparent;
+}
+.dual-range::-webkit-slider-runnable-track {
+  background: transparent;
+}
+.dual-range::-moz-range-track {
+  background: transparent;
+}
+.dual-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #7c3aed;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: grab;
+}
+.dual-range::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #7c3aed;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: grab;
+}
+.dual-range:disabled::-webkit-slider-thumb {
+  background: #a1a1aa;
+  cursor: not-allowed;
+}
+.dual-range:disabled::-moz-range-thumb {
+  background: #a1a1aa;
+  cursor: not-allowed;
+}

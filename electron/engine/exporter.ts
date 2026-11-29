@@ -4,7 +4,7 @@
  * Export mirrors the original Bulk ZIP layout: `videos.json`, `channels.json`,
  * `playlists.json`, `unavailable.json`, plus one CSV per non-empty table, and
  * a `.zip` holding the same files. Everything lands in the configured export
- * directory (Settings → Export directory, default `Documents/MW Metadata Desktop`).
+ * directory (Settings → Export directory, default `Documents/Bringas Metadata`).
  *
  * Import reads a previously exported `.zip` / `.json` / `.txt` / `.csv` and
  * returns the video/playlist/channel inputs it contains, for the Bulk page.
@@ -107,7 +107,7 @@ function playlistsCsv(playlists: JsonRecord[]): string {
 }
 
 export function defaultExportDir(): string {
-  return path.join(app.getPath('documents'), 'MW Metadata Desktop')
+  return path.join(app.getPath('documents'), 'Bringas Metadata')
 }
 
 export function resolveExportDir(configured: string): string {

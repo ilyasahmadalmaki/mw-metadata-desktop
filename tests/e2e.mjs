@@ -257,6 +257,14 @@ check(
 console.log('video tab:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Video'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
 console.log('more options:', await clickBtn('More options'))
 check('downloader more options reveals custom options', await has('Custom yt-dlp options'))
+// Time range slider (Phase 13): no typing — set the start handle to 0:30
+// through the native setter and check the label follows.
+await evalJs(`(() => { const el = document.querySelector('#dl-range-start'); if (!el) return 'no slider'; const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; setter.call(el, '30'); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 'ok' })()`)
+await sleep(500)
+check(
+  'downloader time range slider sets start time without typing',
+  (await evalJs(`(document.querySelector('#dl-range-start-label') || {}).textContent || ''`)).includes('0:30'),
+)
 await setField('#dl-search', 'lofi hip hop radio')
 // Exact match: a plain 'Search' would hit the sidebar's 'Search Explorer'
 // button first (it renders before the page content) and navigate away.
@@ -272,6 +280,35 @@ for (let i = 0; i < 30 && !searchReady; i++) {
 check('downloader in-app search returns results', searchReady)
 console.log('open first search result:', await evalJs(`(() => { const b=document.querySelector('ul li button'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
 check('search result loads its video info', await waitFor('Select format', 60000))
+
+// Progress bar (Phase 13): re-fetch the short Rick Astley video and run a
+// real audio-only download (format 140, ~3.4 MB). The bar must appear the
+// moment Download is clicked ('starting' state), move while bytes flow,
+// and end at 'Download complete.' — this proves the IPC progress path
+// main → renderer, not just the engine.
+await setField('#dl-url', 'https://youtu.be/dQw4w9WgXcQ')
+await clickBtn('Fetch info')
+check('downloader refetches video info for download test', await waitFor('Never Gonna Give You Up', 60000))
+console.log('audio tab for download:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Audio'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
+await sleep(500)
+// Exact match: a plain 'Download' would hit the sidebar's 'Downloader'.
+await clickBtn('Download', true)
+let barAppeared = false
+for (let i = 0; i < 20 && !barAppeared; i++) {
+  await sleep(500)
+  barAppeared = (await evalJs(`!!document.querySelector('#dl-progress-bar')`)) === true
+}
+check('downloader progress bar appears when download starts', barAppeared)
+let barMoved = false
+for (let i = 0; i < 80 && !barMoved; i++) {
+  await sleep(500)
+  barMoved =
+    (await evalJs(
+      `(() => { const b = document.querySelector('#dl-progress-bar'); return b ? parseFloat(b.style.width) || 0 : 0 })()`,
+    )) > 0
+}
+check('downloader progress bar moves while downloading', barMoved)
+check('downloader audio download completes', await waitFor('Download complete.', 90000))
 
 /* ---------- Dashboard ---------- */
 console.log('nav dashboard:', await clickBtn('Dashboard'))

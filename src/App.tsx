@@ -115,7 +115,7 @@ export default function App() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-zinc-100 p-8 text-center dark:bg-ink">
         <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-          MW Metadata Desktop could not start its bridge
+          BRINGAS METADATA could not start its bridge
         </h1>
         <p className="max-w-md text-sm text-zinc-500 dark:text-zinc-400">
           The secure link between the app window and the desktop layer is missing, so no

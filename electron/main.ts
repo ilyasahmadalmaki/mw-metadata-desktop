@@ -1,5 +1,5 @@
 /**
- * MW Metadata Desktop — Electron main process (Phase 2: foundation).
+ * BRINGAS METADATA — Electron main process (Phase 2: foundation).
  * Security posture (per brief §3):
  *  - contextIsolation: true
  *  - nodeIntegration: false

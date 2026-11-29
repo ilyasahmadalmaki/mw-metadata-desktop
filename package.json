@@ -8,7 +8,7 @@
     "sql.js": "^1.17.0",
     "zustand": "^5.1.0"
   },
-  "description": "MW Metadata Desktop \u2014 the original MW Metadata (mattwright324/youtube-metadata) engine as a Windows desktop app. Phase 2: desktop foundation.",
+  "description": "BRINGAS METADATA — the original MW Metadata (mattwright324/youtube-metadata) engine as a Windows desktop app.",
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.6",
@@ -46,5 +46,5 @@
     "dist:win-portable": "electron-builder --win portable --x64"
   },
   "type": "module",
-  "version": "0.12.0"
+  "version": "0.13.0"
 }
