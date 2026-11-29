@@ -32,7 +32,7 @@
   "private": true,
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.app.json && vite build && node scripts/strip-crossorigin.mjs && npm run build:electron",
-    "build:electron": "tsc --ignoreConfig electron/main.ts electron/ipc.ts electron/engine/*.ts shared/mwApi.ts shared/format.ts --module nodenext --moduleResolution nodenext --target es2022 --outDir dist-electron --rootDir . --skipLibCheck --esModuleInterop --types node && npx esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/preload.cjs && node scripts/copy-sql-wasm.mjs",
+    "build:electron": "tsc -p tsconfig.electron.json && npx esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/preload.cjs && node scripts/copy-sql-wasm.mjs",
     "dev": "npm run build:electron && concurrently -k -n renderer,app \"vite\" \"cross-env MW_DEV=1 electron .\"",
     "dist:win": "electron-builder --win nsis --x64",
     "pack": "electron-builder --dir",

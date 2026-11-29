@@ -325,7 +325,6 @@ export function compareBundles(a: ResolvedBundle, b: ResolvedBundle): DnaEvoluti
     medianDurA !== null && medianDurB !== null && durBucket(medianDurA) !== durBucket(medianDurB)
 
   const cadencePct = pctChange(profA.cadence.videosPerWeek, profB.cadence.videosPerWeek)
-  const gapPct = pctChange(profA.cadence.medianGapDays, profB.cadence.medianGapDays)
   const cadenceNotable =
     cadencePct !== null && Math.abs(cadencePct) >= DNA_DIFF_THRESHOLDS.cadenceChangePct
   const topWeekday = (w: number[]) => w.indexOf(Math.max(...w))
