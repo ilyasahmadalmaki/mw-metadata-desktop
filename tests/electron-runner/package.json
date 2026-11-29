@@ -1,0 +1,1 @@
+{"description":"Test harness for MW Metadata Desktop — runs the compiled engine inside real Electron (own userData dir, so it never touches the app's real history). NOT shipped.","main":"main.js","name":"mw-metadata-tests","private":true,"version":"0.0.0"}

@@ -1,0 +1,27 @@
+# electron-builder config (draft — packaging is verified in Phase 6).
+appId: com.hydra.mwmetadata
+productName: MW Metadata Desktop
+copyright: Copyright © 2026 HYDRA TEAM BRINGAS — original engine © 2020 Matthew Wright (MIT)
+directories:
+  output: release
+  buildResources: build
+icon: build/icon
+asar: true
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+extraResources:
+  - from: node_modules/sql.js/dist/sql-wasm.wasm
+    to: sql-wasm.wasm
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

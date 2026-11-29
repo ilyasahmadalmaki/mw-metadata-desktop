@@ -1,0 +1,49 @@
+{
+  "author": "HYDRA TEAM BRINGAS",
+  "dependencies": {
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sql.js": "^1.17.0",
+    "zustand": "^5.1.0"
+  },
+  "description": "MW Metadata Desktop \u2014 the original MW Metadata (mattwright324/youtube-metadata) engine as a Windows desktop app. Phase 2: desktop foundation.",
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "cross-env": "^10.1.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.94.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "license": "MIT",
+  "main": "dist-electron/electron/main.js",
+  "name": "mw-metadata-desktop",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.app.json && vite build && node scripts/strip-crossorigin.mjs && npm run build:electron",
+    "build:electron": "tsc --ignoreConfig electron/main.ts electron/ipc.ts electron/engine/*.ts shared/mwApi.ts shared/format.ts --module nodenext --moduleResolution nodenext --target es2022 --outDir dist-electron --rootDir . --skipLibCheck --esModuleInterop --types node && npx esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/preload.cjs && node scripts/copy-sql-wasm.mjs",
+    "dev": "npm run build:electron && concurrently -k -n renderer,app \"vite\" \"cross-env MW_DEV=1 electron .\"",
+    "dist:win": "electron-builder --win nsis --x64",
+    "pack": "electron-builder --dir",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.electron.json",
+    "test:unit": "node --test tests/unit.test.mjs",
+    "test:electron": "npx electron tests/electron-runner --no-sandbox",
+    "test:e2e": "node tests/e2e.mjs",
+    "test": "npm run test:unit && npm run test:electron",
+    "dist:win-portable": "electron-builder --win portable --x64"
+  },
+  "type": "module",
+  "version": "0.10.0"
+}

@@ -1,0 +1,612 @@
+// Unit tests for the pure engine modules (no Electron, no network).
+// Run: npm run test:unit
+// Imports target the compiled output in dist-electron/ — run `npm run build` first.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  determineInput,
+  isValidVideoId,
+  isValidChannelId,
+  parseQuery,
+  parseIsoDuration,
+  formatIsoDuration,
+  sortObject,
+  safeFileName,
+  idx,
+  normalizeRatio,
+  chunk,
+} from '../dist-electron/electron/engine/input.js'
+import {
+  YT_CATEGORIES,
+  ytCategoryLookup,
+  iso639Lookup,
+  iso3166Lookup,
+  bcp47Lookup,
+  formatBcp47,
+} from '../dist-electron/electron/engine/translators.js'
+import {
+  VIDEO_PARTS,
+  CHANNEL_PARTS,
+  PLAYLIST_PARTS,
+  BULK_VIDEO_PARTS,
+  VIDEO_PARTS_PARAM,
+  CHANNEL_PARTS_PARAM,
+  partStatusFor,
+} from '../dist-electron/electron/engine/parts.js'
+import { formatWib, formatWibTime } from '../dist-electron/shared/format.js'
+import {
+  tokenizeTitle,
+  titleTemplate,
+  durationSeconds,
+  durationBucket,
+  bestThumbnail,
+  extractFeatures,
+  flattenFeatures,
+  profileFromRows,
+} from '../dist-electron/electron/engine/dna.js'
+import {
+  compareBundles,
+  resolveBundle,
+} from '../dist-electron/electron/engine/dnaCompare.js'
+
+test('formatWib converts UTC timestamps to WIB (UTC+7)', () => {
+  // Rick Astley was published 2009-10-25T06:57:20Z = 13:57 WIB.
+  assert.equal(formatWib('2009-10-25T06:57:20Z'), '25 Oct 2009, 13:57 WIB')
+  // Midnight UTC is 07:00 WIB the same day; 17:00 UTC rolls to the next day.
+  assert.equal(formatWib('2024-01-01T00:00:00Z'), '01 Jan 2024, 07:00 WIB')
+  assert.equal(formatWib('2024-01-01T17:30:00Z'), '02 Jan 2024, 00:30 WIB')
+  assert.equal(formatWibTime('2009-10-25T06:57:20Z'), '13:57 WIB')
+  assert.equal(formatWib(null), null)
+  assert.equal(formatWib(undefined), null)
+  assert.equal(formatWib('not a date'), null)
+  assert.equal(formatWibTime(''), null)
+})
+
+test('determineInput classifies video inputs', () => {
+  const cases = [
+    ['https://youtu.be/dQw4w9WgXcQ', 'video_id', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s', 'video_id', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/shorts/dQw4w9WgXcQ', 'video_id', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/embed/dQw4w9WgXcQ', 'video_id', 'dQw4w9WgXcQ'],
+    ['dQw4w9WgXcQ', 'video_id', 'dQw4w9WgXcQ'],
+    ['aaaaaaaaaaa', 'video_id', 'aaaaaaaaaaa'],
+  ]
+  for (const [input, type, value] of cases) {
+    const parsed = determineInput(input)
+    assert.equal(parsed.type, type, input)
+    assert.equal(parsed.value, value, input)
+  }
+})
+
+test('determineInput classifies playlist / channel / vanity inputs', () => {
+  const playlist = determineInput('https://www.youtube.com/playlist?list=UUK8sQmJBp8GCxrOtXWBpyEA')
+  assert.equal(playlist.type, 'playlist_id')
+  assert.equal(playlist.value, 'UUK8sQmJBp8GCxrOtXWBpyEA')
+  assert.equal(determineInput('UCuAXFkgsw1L7xaCfnd5JJOw').type, 'channel_id')
+  assert.equal(determineInput('https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw').type, 'channel_id')
+  assert.equal(determineInput('https://www.youtube.com/@Google').type, 'channel_handle')
+  assert.equal(determineInput('https://www.youtube.com/user/Google').type, 'channel_user')
+  assert.equal(determineInput('https://www.youtube.com/c/Google').type, 'channel_custom')
+  assert.equal(determineInput('hello world').type, 'unknown')
+  assert.equal(determineInput('').type, 'unknown')
+  assert.equal(determineInput('   ').type, 'unknown')
+})
+
+test('isValidVideoId / isValidChannelId (original regex quirks preserved)', () => {
+  assert.equal(isValidVideoId('dQw4w9WgXcQ'), true)
+  assert.equal(isValidVideoId('short'), false)
+  assert.equal(isValidVideoId(''), false)
+  assert.equal(isValidVideoId(null), false)
+  // The original regex is intentionally NOT anchored: a valid id anywhere in
+  // the string matches. Ported faithfully — do not "fix" this.
+  assert.equal(isValidVideoId('xxdQw4w9WgXcQyy'), true)
+  assert.equal(isValidChannelId('UCuAXFkgsw1L7xaCfnd5JJOw'), true)
+  assert.equal(isValidChannelId('UCshort'), false)
+  assert.equal(isValidChannelId('dQw4w9WgXcQ'), false)
+})
+
+test('parseQuery reads query strings', () => {
+  assert.deepEqual(parseQuery('?v=abc12345678&list=PLxyz'), {
+    v: 'abc12345678',
+    list: 'PLxyz',
+  })
+  assert.deepEqual(parseQuery('v=abc&list=PLxyz'), { v: 'abc', list: 'PLxyz' })
+  assert.deepEqual(parseQuery('v=abc&v=def'), { v: 'def' })
+  // Quirk, same as the original: an empty string yields one empty pair.
+  assert.deepEqual(parseQuery(''), { '': '' })
+})
+
+test('ISO 8601 durations format like the original', () => {
+  assert.equal(formatIsoDuration('PT1H2M3S'), '1h 2m 3s')
+  assert.equal(formatIsoDuration('PT3M33S'), '3m 33s')
+  assert.equal(formatIsoDuration('P1DT2H'), '1 days 2h')
+  assert.equal(formatIsoDuration('PT0S'), '0s')
+  assert.equal(formatIsoDuration(null), null)
+  assert.deepEqual(parseIsoDuration('PT1H2M3S'), {
+    years: 0,
+    months: 0,
+    days: 0,
+    hours: 1,
+    minutes: 2,
+    seconds: 3,
+    milliseconds: 0,
+  })
+})
+
+test('sortObject / safeFileName / idx / normalizeRatio / chunk', () => {
+  assert.deepEqual(Object.keys(sortObject({ b: 1, a: 2 })), ['a', 'b'])
+  assert.equal(safeFileName('a/b:c*d?e"f<g>h|i'), 'abcdefghi')
+  assert.equal(safeFileName('plain-name_1'), 'plain-name_1')
+  assert.equal(idx(['a', 'b'], { a: { b: 42 } }), 42)
+  assert.equal(idx(['a', 'missing'], { a: {} }), null)
+  assert.equal(idx(['a'], null), null)
+  assert.deepEqual(normalizeRatio(1920, 1080), { a: 16, b: 9 })
+  assert.deepEqual(normalizeRatio(100, 100), { a: 1, b: 1 })
+  assert.deepEqual(chunk([1, 2, 3, 4, 5, 6, 7], 3), [[1, 2, 3], [4, 5, 6], [7]])
+  assert.deepEqual(chunk([], 50), [])
+  assert.deepEqual(chunk([1, 2], 50), [[1, 2]])
+})
+
+test('translators: categories, languages, countries, BCP 47', () => {
+  assert.equal(YT_CATEGORIES.length, 32)
+  assert.equal(ytCategoryLookup('10'), 'Music')
+  assert.equal(ytCategoryLookup(10), 'Music')
+  assert.equal(ytCategoryLookup('999'), null)
+  assert.equal(ytCategoryLookup(null), null)
+  assert.equal(iso639Lookup('en')?.name, 'English')
+  assert.equal(iso639Lookup('id')?.name, 'Indonesian')
+  assert.equal(iso639Lookup('xx'), null)
+  // The original table has duplicate `nl` / `ro` rows; first match wins.
+  assert.equal(typeof iso639Lookup('nl')?.name, 'string')
+  assert.equal(typeof iso639Lookup('ro')?.name, 'string')
+  // ISO 3166 official names — "United States of America (the)" is the table's
+  // literal entry, not a bug.
+  assert.equal(iso3166Lookup('US')?.name, 'United States of America (the)')
+  assert.equal(iso3166Lookup('ID')?.name, 'Indonesia')
+  assert.equal(iso3166Lookup('XX'), null)
+  assert.equal(formatBcp47(bcp47Lookup('en-US')), 'English / United States of America (the)')
+  // 'id' is both a language code (Indonesian) and a country code (Indonesia);
+  // the lookup returns both, so the formatted form joins them.
+  assert.equal(formatBcp47(bcp47Lookup('id')), 'Indonesian / Indonesia')
+  assert.equal(formatBcp47(bcp47Lookup(null)), '')
+})
+
+test('parts: lists and per-part found/missing status', () => {
+  assert.equal(VIDEO_PARTS.length, 10)
+  assert.equal(CHANNEL_PARTS.length, 7)
+  assert.equal(PLAYLIST_PARTS.length, 4)
+  assert.ok(VIDEO_PARTS.some((p) => p.part === 'player'))
+  assert.ok(!BULK_VIDEO_PARTS.includes('player'))
+  assert.equal(VIDEO_PARTS_PARAM.split(',').length, 10)
+  assert.ok(CHANNEL_PARTS_PARAM.startsWith('id,'))
+
+  const empty = partStatusFor(VIDEO_PARTS, null)
+  assert.equal(empty.length, 10)
+  assert.ok(empty.every((p) => p.found === false))
+
+  const snippetOnly = partStatusFor(VIDEO_PARTS, { snippet: { title: 'x' } })
+  assert.equal(snippetOnly.find((p) => p.part === 'snippet')?.found, true)
+  assert.equal(snippetOnly.find((p) => p.part === 'statistics')?.found, false)
+})
+
+test('dna: tokenizeTitle drops stopwords and numbers', () => {
+  const tokens = tokenizeTitle('Top 10 Lofi Hip Hop Beats to Relax dan Study')
+  assert.ok(tokens.includes('lofi'))
+  assert.ok(tokens.includes('hip'))
+  assert.ok(tokens.includes('beats'))
+  assert.ok(!tokens.includes('to'), 'english stopword dropped')
+  assert.ok(!tokens.includes('dan'), 'indonesian stopword dropped')
+  assert.ok(!tokens.includes('10'), 'numbers dropped')
+  assert.deepEqual(tokenizeTitle(null), [])
+})
+
+test('dna: titleTemplate reduces a title to its formula skeleton', () => {
+  assert.equal(titleTemplate('Top 10 "Best" Lofi (2024)'), 'top # "…" lofi (…)')
+  assert.equal(titleTemplate('Why Cats Sleep All Day?'), 'why cats sleep all day?')
+  assert.equal(titleTemplate(null), '')
+})
+
+test('dna: durationSeconds and durationBucket', () => {
+  assert.equal(durationSeconds('PT1H2M3S'), 3723)
+  assert.equal(durationSeconds('PT45S'), 45)
+  assert.equal(durationSeconds(null), null)
+  assert.equal(durationBucket(30), 'shorts')
+  assert.equal(durationBucket(120), 'short')
+  assert.equal(durationBucket(600), 'medium')
+  assert.equal(durationBucket(3600), 'long')
+  assert.equal(durationBucket(null), 'unknown')
+})
+
+test('dna: bestThumbnail prefers maxres, then the highest available', () => {
+  assert.deepEqual(bestThumbnail({ maxres: 'm', high: 'h' }), {
+    url: 'm',
+    resolution: 'maxres',
+    status: 'maxres',
+  })
+  assert.deepEqual(bestThumbnail({ high: 'h', medium: 'md' }), {
+    url: 'h',
+    resolution: 'high',
+    status: 'fallback',
+  })
+  assert.deepEqual(bestThumbnail({}), { url: null, resolution: null, status: 'none' })
+})
+
+test('dna: extractFeatures + flattenFeatures on a 4-video fixture', () => {
+  const base = {
+    viewCount: null,
+    likeCount: null,
+    commentCount: null,
+    categoryId: null,
+    tags: [],
+    description: null,
+    thumbnailUrl: null,
+    thumbnailResolution: null,
+    thumbnailStatus: 'none',
+  }
+  const videos = [
+    {
+      ...base,
+      videoId: 'a',
+      title: 'Lofi Hip Hop Radio — Beats to Relax',
+      publishedAt: '2024-01-01T00:00:00Z',
+      durationSeconds: 3600,
+      viewCount: '100',
+      likeCount: '10',
+      commentCount: '1',
+      categoryId: '10',
+      tags: ['lofi', 'chill'],
+      description: 'Relax now https://example.com',
+    },
+    {
+      ...base,
+      videoId: 'b',
+      title: 'Lofi Hip Hop Radio — Beats to Study',
+      publishedAt: '2024-01-08T00:00:00Z',
+      durationSeconds: 3600,
+      viewCount: '200',
+      likeCount: '20',
+      commentCount: '2',
+      categoryId: '10',
+      tags: ['lofi'],
+      description: 'Study',
+    },
+    {
+      ...base,
+      videoId: 'c',
+      title: 'Jazz Night Live',
+      publishedAt: '2024-01-15T00:00:00Z',
+      durationSeconds: 300,
+      viewCount: '300',
+      likeCount: '30',
+      commentCount: '3',
+      categoryId: '10',
+      description: '',
+    },
+    {
+      ...base,
+      videoId: 'd',
+      title: 'Shorts Clip',
+      publishedAt: '2024-01-22T00:00:00Z',
+      durationSeconds: 45,
+      viewCount: '400',
+      likeCount: '40',
+      commentCount: '4',
+      categoryId: '22',
+      description: '',
+    },
+  ]
+  const profile = extractFeatures(videos, '2024-02-01T00:00:00Z')
+  assert.equal(profile.dnaVersion, 'dna-v1')
+  assert.equal(profile.videosAnalyzed, 4)
+  assert.equal(profile.keywords[0].key, 'lofi')
+  assert.equal(profile.keywords[0].count, 4)
+  assert.equal(profile.categories.find((c) => c.key === '10')?.count, 3)
+  assert.equal(profile.categories.find((c) => c.key === '10')?.share, 0.75)
+  assert.equal(profile.durationMedianSeconds, 1950)
+  assert.equal(profile.durationBuckets.find((b) => b.key === 'long')?.count, 2)
+  assert.equal(profile.durationBuckets.find((b) => b.key === 'shorts')?.count, 1)
+  assert.ok(Math.abs((profile.cadence.videosPerWeek ?? 0) - 4 / 3) < 0.01)
+  assert.equal(profile.cadence.medianGapDays, 7)
+  assert.equal(profile.cadence.weekday[1], 4)
+  assert.equal(profile.performance.medianViews, 250)
+  assert.equal(profile.performance.medianLikes, 25)
+  assert.equal(profile.performance.medianComments, 2.5)
+  assert.equal(profile.performance.recentMedianViews, 250)
+  assert.equal(profile.performance.recentVideos, 4)
+  assert.equal(profile.titleFlags.questions, 0)
+  assert.equal(profile.descriptionPatterns.withLinks, 1)
+
+  const rows = flattenFeatures(profile)
+  assert.ok(rows.length > 20, `expected many feature rows, got ${rows.length}`)
+  assert.ok(rows.some((r) => r.kind === 'keyword' && r.key === 'lofi' && r.valueNum === 4))
+  assert.ok(
+    rows.some((r) => r.kind === 'stat' && r.key === 'videos_analyzed' && r.valueNum === 4),
+  )
+})
+
+test('dna: profileFromRows round-trips the cached features', () => {
+  const base = {
+    viewCount: null,
+    likeCount: null,
+    commentCount: null,
+    categoryId: null,
+    tags: [],
+    description: null,
+    thumbnailUrl: null,
+    thumbnailResolution: null,
+    thumbnailStatus: 'none',
+  }
+  const videos = [
+    {
+      ...base,
+      videoId: 'a',
+      title: 'Lofi Hip Hop Radio — Beats to Relax',
+      publishedAt: '2024-01-01T00:00:00Z',
+      durationSeconds: 3600,
+      viewCount: '100',
+      likeCount: '10',
+      commentCount: '1',
+      categoryId: '10',
+      tags: ['lofi', 'chill'],
+      description: 'Relax now https://example.com',
+    },
+    {
+      ...base,
+      videoId: 'b',
+      title: 'Lofi Hip Hop Radio — Beats to Study',
+      publishedAt: '2024-01-08T00:00:00Z',
+      durationSeconds: 3600,
+      viewCount: '200',
+      likeCount: '20',
+      commentCount: '2',
+      categoryId: '10',
+      tags: ['lofi'],
+      description: 'Study',
+    },
+  ]
+  const profile = extractFeatures(videos, '2024-02-01T00:00:00Z')
+  const rebuilt = profileFromRows(flattenFeatures(profile), 2, 'dna-v1')
+  assert.equal(rebuilt.keywords[0].key, 'lofi')
+  assert.equal(rebuilt.keywords[0].count, 4)
+  assert.equal(rebuilt.categories[0].key, '10')
+  assert.equal(rebuilt.categories[0].share, 1)
+  assert.equal(rebuilt.durationMedianSeconds, 3600)
+  assert.equal(rebuilt.performance.medianViews, 150)
+  assert.equal(rebuilt.videosAnalyzed, 2)
+})
+
+test('dna: compareBundles finds the lofi-to-jazz pivot', () => {
+  const row = (over) => ({
+    viewCount: null,
+    likeCount: null,
+    commentCount: null,
+    categoryId: null,
+    tags: [],
+    description: null,
+    thumbnailUrl: null,
+    thumbnailResolution: null,
+    thumbnailStatus: 'maxres',
+    ...over,
+  })
+  const snap = (id, takenAt, n) => ({
+    id,
+    channelId: 'UCtest',
+    channelTitle: 'Test Channel',
+    takenAt,
+    videoCount: String(n),
+    videosAnalyzed: n,
+    videosRequested: n,
+    videosUnavailable: 0,
+    subscriberCount: '1000',
+    viewCount: '10000',
+    completeness: {
+      capped: false,
+      capValue: '500',
+      playlistTotalResults: n,
+      videosRequested: n,
+      videosAnalyzed: n,
+      videosUnavailable: 0,
+    },
+    dnaVersion: 'dna-v1',
+    source: 'bulk',
+    notes: null,
+  })
+  const bundle = (snapshot, videos) => {
+    const profile = extractFeatures(videos, snapshot.takenAt)
+    return resolveBundle({ snapshot, videos, features: flattenFeatures(profile) })
+  }
+
+  const datesA = [
+    '2026-09-26T00:00:00Z',
+    '2026-10-03T00:00:00Z',
+    '2026-10-10T00:00:00Z',
+    '2026-10-17T00:00:00Z',
+    '2026-10-24T00:00:00Z',
+    '2026-10-31T00:00:00Z',
+  ]
+  const videosA = [
+    'Relax',
+    'Study',
+    'Sleep',
+    'Focus',
+    'Chill',
+    'Read',
+  ].map((word, i) =>
+    row({
+      videoId: `a${i}`,
+      title: `Lofi Hip Hop Radio — Beats to ${word}`,
+      publishedAt: datesA[i],
+      durationSeconds: 3600,
+      viewCount: String(100 * (i + 1)),
+      likeCount: '10',
+      commentCount: '1',
+      categoryId: '10',
+      tags: i % 2 === 0 ? ['lofi', 'chill'] : ['lofi'],
+      description: 'A lofi mix.',
+    }),
+  )
+
+  const cities = ['New Orleans', 'Chicago', 'Paris', 'Tokyo', 'London']
+  const videosB = cities.map((city, i) =>
+    row({
+      videoId: `b${i}`,
+      title: `Jazz Night Live in ${city}`,
+      publishedAt: `2026-11-0${3 + i * 2}T00:00:00Z`,
+      durationSeconds: 45,
+      viewCount: String(2000 + i * 200),
+      likeCount: '20',
+      commentCount: '2',
+      categoryId: '22',
+      tags: i % 2 === 0 ? ['jazz', 'night'] : ['jazz'],
+      description: 'Jazz live https://example.com\n00:00 Intro',
+      thumbnailStatus: 'fallback',
+      thumbnailResolution: 'high',
+    }),
+  )
+  videosB.push(
+    row({
+      videoId: 'b5',
+      title: 'Lofi Hip Hop Radio — Beats to Relax',
+      publishedAt: '2026-11-13T00:00:00Z',
+      durationSeconds: 3600,
+      viewCount: '3000',
+      likeCount: '30',
+      commentCount: '3',
+      categoryId: '10',
+      tags: ['lofi'],
+      description: 'A lofi mix.',
+      thumbnailStatus: 'fallback',
+      thumbnailResolution: 'high',
+    }),
+  )
+
+  const a = bundle(snap(1, '2026-11-01T00:00:00Z', 6), videosA)
+  const b = bundle(snap(2, '2026-11-15T00:00:00Z', 6), videosB)
+  assert.equal(a.profileSource, 'cache')
+  assert.equal(b.profileSource, 'cache')
+
+  const report = compareBundles(a, b)
+  assert.equal(report.sections.length, 12, 'exactly the brief’s 12 sections')
+  assert.deepEqual(
+    report.sections.map((s) => s.key),
+    [
+      'executive-summary',
+      'major-changes',
+      'strategy-shifts',
+      'emerging',
+      'declining',
+      'keywords',
+      'titles',
+      'publishing',
+      'thumbnails',
+      'interpretation',
+      'opportunities',
+      'actions',
+    ],
+  )
+  const text = JSON.stringify(report)
+  assert.ok(text.includes('jazz'), 'emerging keyword jazz is reported')
+  assert.ok(text.includes('lofi'), 'declining keyword lofi is reported')
+  assert.ok(report.trendNote.includes('Single-interval'), '2-snapshot rule is labeled')
+  assert.ok(!text.includes('growing') || text.includes('Single-interval'), 'no bare trend language without the label')
+
+  const major = report.sections.find((s) => s.key === 'major-changes')
+  assert.ok(major.findings.length >= 4, `expected several major changes, got ${major.findings.length}`)
+  assert.ok(major.findings.some((f) => f.id.startsWith('category-')), 'category shift in major changes')
+  assert.ok(major.findings.some((f) => f.id.startsWith('duration-')), 'format shift in major changes')
+  assert.ok(major.findings.some((f) => f.id === 'cadence'), 'cadence shift in major changes')
+  assert.ok(major.findings.some((f) => f.id === 'median-views'), 'performance shift in major changes')
+
+  const shifts = report.sections.find((s) => s.key === 'strategy-shifts')
+  assert.ok(shifts.findings.some((f) => f.id === 'shift-niche'), 'niche shift inferred')
+  assert.ok(shifts.findings.some((f) => f.id === 'shift-format'), 'format shift inferred')
+  assert.ok(shifts.findings.some((f) => f.id === 'shift-schedule'), 'schedule shift inferred')
+  assert.ok(shifts.findings.some((f) => f.id === 'shift-keyword-focus'), 'keyword focus shift inferred')
+  assert.ok(shifts.findings.every((f) => f.class === 'INFERRED'), 'shifts are INFERRED, never OBSERVED')
+
+  const emerging = report.sections.find((s) => s.key === 'emerging')
+  assert.ok(emerging.findings.some((f) => f.id === 'emerging-jazz'), 'jazz emerging')
+  const declining = report.sections.find((s) => s.key === 'declining')
+  assert.ok(declining.findings.some((f) => f.id === 'declining-lofi'), 'lofi declining')
+
+  const bp = report.blueprintInput
+  assert.equal(bp.channel_id, 'UCtest')
+  assert.deepEqual(bp.compared_snapshots, ['2026-11-01', '2026-11-15'])
+  assert.ok(bp.niche_shift.from.includes('Music'), 'niche from Music')
+  assert.ok(bp.niche_shift.to.includes('People'), 'niche to People & Blogs')
+  assert.ok(['follow', 'differentiate', 'avoid'].includes(bp.recommendation))
+  assert.equal(bp.recommendation, 'follow', 'recent views up sharply + emerging topics → follow')
+  assert.ok(bp.recommendation_reason.length > 20)
+
+  for (const section of report.sections) {
+    for (const f of section.findings) {
+      assert.ok(['OBSERVED', 'INFERRED', 'RECOMMENDED'].includes(f.class), `finding ${f.id} has a class`)
+      assert.ok(['high', 'medium', 'low'].includes(f.confidence), `finding ${f.id} has confidence`)
+      assert.ok(f.limitations.length > 0, `finding ${f.id} carries limitations`)
+      assert.equal(f.sampleSize, 6)
+      assert.deepEqual(f.sourceSnapshotIds, [1, 2])
+      assert.ok(f.magnitude >= 0 && f.magnitude <= 1, `finding ${f.id} magnitude in range`)
+    }
+  }
+})
+
+test('dna: compareBundles refuses invalid pairs and reports no-change', () => {
+  const row = (over) => ({
+    viewCount: null,
+    likeCount: null,
+    commentCount: null,
+    categoryId: '10',
+    tags: [],
+    description: null,
+    thumbnailUrl: null,
+    thumbnailResolution: null,
+    thumbnailStatus: 'maxres',
+    ...over,
+  })
+  const snap = (id, channelId, takenAt) => ({
+    id,
+    channelId,
+    channelTitle: 'T',
+    takenAt,
+    videoCount: '2',
+    videosAnalyzed: 2,
+    videosRequested: 2,
+    videosUnavailable: 0,
+    subscriberCount: '100',
+    viewCount: '1000',
+    completeness: {
+      capped: false,
+      capValue: '500',
+      playlistTotalResults: 2,
+      videosRequested: 2,
+      videosAnalyzed: 2,
+      videosUnavailable: 0,
+    },
+    dnaVersion: 'dna-v1',
+    source: 'bulk',
+    notes: null,
+  })
+  const videos = [
+    row({ videoId: 'x1', title: 'Lofi Mix One', publishedAt: '2026-10-01T00:00:00Z', durationSeconds: 3600, viewCount: '100' }),
+    row({ videoId: 'x2', title: 'Lofi Mix Two', publishedAt: '2026-10-08T00:00:00Z', durationSeconds: 3600, viewCount: '200' }),
+  ]
+  const bundle = (snapshot) => {
+    const profile = extractFeatures(videos, snapshot.takenAt)
+    return resolveBundle({ snapshot, videos, features: flattenFeatures(profile) })
+  }
+  const a = bundle(snap(1, 'UCtest', '2026-11-01T00:00:00Z'))
+  const bSame = bundle(snap(1, 'UCtest', '2026-11-08T00:00:00Z'))
+  const bOtherChannel = bundle(snap(2, 'UCother', '2026-11-08T00:00:00Z'))
+  const bOlder = bundle(snap(2, 'UCtest', '2026-10-01T00:00:00Z'))
+  const bLater = bundle(snap(2, 'UCtest', '2026-11-08T00:00:00Z'))
+
+  assert.throws(() => compareBundles(a, bSame), /itself/)
+  assert.throws(() => compareBundles(a, bOtherChannel), /different channels/)
+  assert.throws(() => compareBundles(a, bOlder), /newer than/)
+
+  const noChange = compareBundles(a, bLater)
+  const major = noChange.sections.find((s) => s.key === 'major-changes')
+  assert.equal(major.findings.length, 0, 'identical profiles → no major changes')
+  const exec = noChange.sections.find((s) => s.key === 'executive-summary')
+  assert.ok(exec.findings.some((f) => f.id === 'exec-no-change'), 'no-change is stated, not invented')
+})

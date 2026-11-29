@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Phase 6: a CSP that works from file:// (local bundle) while still
+         blocking inline scripts, remote code, and plugins. Images and API
+         calls stay on https (thumbnails, proxy, Wayback). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src https:; font-src 'self' data:; object-src 'none'; base-uri 'self';"
+    />
+    <title>MW Metadata Desktop</title>
+    <style>
+      html,
+      body {
+        background: #0b0b0e;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
