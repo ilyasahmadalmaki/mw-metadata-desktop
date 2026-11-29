@@ -117,11 +117,23 @@ await sleep(600)
 await setField('input[placeholder*="Search keywords"]', 'lofi hip hop radio')
 await clickBtn('Search', true)
 check('search returns results', await waitFor('50 video(s) fetched', 60000))
+check(
+  'search rows have a Get metadata button',
+  (await evalJs(`[...document.querySelectorAll('button')].filter(b=>b.textContent.includes('Get metadata')).length`)) >= 1,
+)
+console.log('get metadata:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Get metadata')); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
+check('get metadata opens the Video page', await waitFor('Video Scraper', 15000))
+check(
+  'get metadata prefills the video URL',
+  (await evalJs(`(document.querySelector('input[placeholder*="youtu.be"]') || {}).value || ''`)).includes('youtu.be/'),
+)
 await shot('/tmp/mw-p5-search.png')
 
 /* ---------- History page: entries + reopen ---------- */
 console.log('nav history:', await clickBtn('History'))
-await sleep(1200)
+// The Get-metadata lookup above just ran a normal lookup; the 3 s submit
+// cooldown must expire before the reopen lookup, or main rejects it.
+await sleep(4000)
 check('history lists the video lookup', await has('Never Gonna Give You Up'))
 console.log('history reopen:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Never Gonna Give You Up')); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
 check('history reopen runs the lookup on the Video page', await waitFor('Never Gonna Give You Up', 15000))
@@ -178,6 +190,14 @@ check(
   'contact sheet has thumbnail images',
   (await evalJs(`document.querySelectorAll('img[src*="ytimg"]').length`)) >= 1,
 )
+console.log('generate blueprint:', await clickBtn('Generate Blueprint'))
+check('blueprint wizard renders steps', await waitFor('steps done', 15000))
+check('blueprint offers the .md download', await has('Download .md'))
+console.log('check a blueprint step:', await evalJs(`(() => { const c=[...document.querySelectorAll('input[type="checkbox"]')].find(x=>(x.getAttribute('aria-label')||'').startsWith('Mark step done')); if(!c) return 'NOT FOUND'; c.click(); return 'ok' })()`))
+check(
+  'blueprint progress counts the checked step',
+  (await evalJs(`(() => { const el=[...document.querySelectorAll('*')].find(x=>x.children.length===0 && x.textContent.includes('steps done')); return el ? el.textContent : 'NOT FOUND' })()`)).startsWith('1 / '),
+)
 
 /* ---------- Thumbnail Explorer: 12 variants ---------- */
 console.log('nav thumbnails:', await clickBtn('Thumbnail Explorer'))
@@ -217,6 +237,41 @@ if (before !== after) {
   await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>(x.getAttribute('title')||'').startsWith('Switch to')); b && b.click(); return 'ok' })()`)
   await sleep(500)
 }
+
+/* ---------- Downloader (Phase 12) ---------- */
+console.log('nav downloader:', await clickBtn('Downloader'))
+await sleep(600)
+check('downloader page renders', await has('Video URL or ID'))
+await setField('#dl-url', 'https://youtu.be/dQw4w9WgXcQ')
+await clickBtn('Fetch info')
+check('downloader fetches video info', await waitFor('Never Gonna Give You Up', 60000))
+check(
+  'downloader format picker lists video formats',
+  (await evalJs(`(document.querySelector('#dl-format') || {}).options?.length || 0`)) >= 5,
+)
+console.log('audio tab:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Audio'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
+check(
+  'downloader audio tab lists audio formats',
+  (await evalJs(`(document.querySelector('#dl-format') || {}).options?.[0]?.textContent || ''`)).includes('kbps'),
+)
+console.log('video tab:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Video'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
+console.log('more options:', await clickBtn('More options'))
+check('downloader more options reveals custom options', await has('Custom yt-dlp options'))
+await setField('#dl-search', 'lofi hip hop radio')
+// Exact match: a plain 'Search' would hit the sidebar's 'Search Explorer'
+// button first (it renders before the page content) and navigate away.
+await clickBtn('Search', true)
+// The search runs through yt-dlp and takes a few seconds — poll for the
+// results instead of checking immediately (the fetch-info check above
+// uses waitFor for the same reason).
+let searchReady = false
+for (let i = 0; i < 30 && !searchReady; i++) {
+  await sleep(1000)
+  searchReady = (await evalJs(`document.querySelectorAll('ul li button').length`)) >= 1
+}
+check('downloader in-app search returns results', searchReady)
+console.log('open first search result:', await evalJs(`(() => { const b=document.querySelector('ul li button'); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
+check('search result loads its video info', await waitFor('Select format', 60000))
 
 /* ---------- Dashboard ---------- */
 console.log('nav dashboard:', await clickBtn('Dashboard'))

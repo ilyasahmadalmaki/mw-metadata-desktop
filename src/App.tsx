@@ -9,6 +9,7 @@ import { BulkPage } from './pages/BulkPage'
 import { ChannelPage } from './pages/ChannelPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DnaTrackerPage } from './pages/DnaTrackerPage'
+import { DownloaderPage } from './pages/DownloaderPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { PlaylistPage } from './pages/PlaylistPage'
 import { SearchPage } from './pages/SearchPage'
@@ -24,6 +25,7 @@ const PAGES: Record<ModuleId, () => React.JSX.Element> = {
   playlist: PlaylistPage,
   bulk: BulkPage,
   search: SearchPage,
+  downloader: DownloaderPage,
   thumbnails: ThumbnailsPage,
   archive: ArchivePage,
   api: ApiExplorerPage,

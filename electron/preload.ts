@@ -16,6 +16,7 @@ import type {
   AppSettings,
   BulkProgress,
   BulkResult,
+  ChannelBlueprint,
   DnaSnapshot,
   DnaSnapshotResult,
   DnaSnapshotVideo,
@@ -24,6 +25,10 @@ import type {
   DnaEvent,
   DnaEvolutionReport,
   DnaFeatureProfile,
+  DownloadOptions,
+  DownloadProgress,
+  DownloaderInfo,
+  DownloaderSearchEntry,
   ExportPayload,
   ExportResult,
   HistoryEntry,
@@ -135,6 +140,23 @@ const api: MwApi = {
     ipcRenderer.invoke('mw:dna-snapshot-profile', snapshotId) as Promise<DnaFeatureProfile | null>,
   dnaListEvents: (channelId: string) =>
     ipcRenderer.invoke('mw:dna-list-events', channelId) as Promise<DnaEvent[]>,
+  dnaBlueprint: (reportId: number) =>
+    ipcRenderer.invoke('mw:dna-blueprint', reportId) as Promise<ChannelBlueprint | null>,
+  downloadInfo: (url: string) =>
+    ipcRenderer.invoke('mw:download-info', url) as Promise<DownloaderInfo>,
+  downloadSearch: (query: string) =>
+    ipcRenderer.invoke('mw:download-search', query) as Promise<DownloaderSearchEntry[]>,
+  downloadStart: (jobId: string, url: string, options: DownloadOptions) =>
+    ipcRenderer.invoke('mw:download-start', jobId, url, options) as Promise<string>,
+  downloadCancel: (jobId: string) =>
+    ipcRenderer.invoke('mw:download-cancel', jobId) as Promise<boolean>,
+  onDownloadProgress: (cb: (progress: DownloadProgress) => void) => {
+    const handler = (_event: unknown, progress: DownloadProgress) => cb(progress)
+    ipcRenderer.on('mw:download-progress', handler)
+    return () => {
+      ipcRenderer.removeListener('mw:download-progress', handler)
+    }
+  },
 }
 
 contextBridge.exposeInMainWorld('mw', api)

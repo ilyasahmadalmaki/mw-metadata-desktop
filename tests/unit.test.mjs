@@ -48,6 +48,20 @@ import {
   compareBundles,
   resolveBundle,
 } from '../dist-electron/electron/engine/dnaCompare.js'
+import {
+  buildBlueprintSteps,
+  generateBlueprint,
+  blueprintToMarkdown,
+} from '../dist-electron/electron/engine/blueprint.js'
+import {
+  DownloaderError,
+  formatBytes,
+  parseDownloadProgressLine,
+  parseFormats,
+  tokenizeOptions,
+  validateCustomOptions,
+} from '../dist-electron/electron/engine/downloaderFormats.js'
+import { readFileSync } from 'node:fs'
 
 test('formatWib converts UTC timestamps to WIB (UTC+7)', () => {
   // Rick Astley was published 2009-10-25T06:57:20Z = 13:57 WIB.
@@ -609,4 +623,241 @@ test('dna: compareBundles refuses invalid pairs and reports no-change', () => {
   assert.equal(major.findings.length, 0, 'identical profiles → no major changes')
   const exec = noChange.sections.find((s) => s.key === 'executive-summary')
   assert.ok(exec.findings.some((f) => f.id === 'exec-no-change'), 'no-change is stated, not invented')
+})
+
+/* ---------------- Blueprint Generator (Phase 3, Stage 11a) ---------------- */
+
+const blueprintFinding = (over) => ({
+  id: 'f1',
+  class: 'RECOMMENDED',
+  title: 'Test finding',
+  detail: 'Detail.',
+  magnitude: 0.5,
+  evidence: ['Evidence one.'],
+  confidence: 'high',
+  limitations: ['Single-interval observation.'],
+  sampleSize: 4,
+  sourceSnapshotIds: [1, 2],
+  ...over,
+})
+
+const blueprintReport = (over = {}) => ({
+  id: 7,
+  channelId: 'UCtest',
+  snapshotAId: 1,
+  snapshotBId: 2,
+  createdAt: '2026-11-15T00:00:00Z',
+  dnaVersion: 'dna-v1',
+  intervalLabel: 'single',
+  trendNote: 'Two snapshots can only say "B differs from A".',
+  summary: 'Lofi to jazz pivot.',
+  sections: [
+    {
+      key: 'opportunities',
+      title: 'Opportunities',
+      findings: [
+        blueprintFinding({
+          id: 'opp-1',
+          title: 'Jazz shorts are outperforming the channel median',
+          detail: 'Make more jazz shorts.',
+          evidence: ['3 jazz shorts beat the median views.'],
+        }),
+      ],
+    },
+    {
+      key: 'actions',
+      title: 'Recommended actions',
+      findings: [
+        blueprintFinding({
+          id: 'act-1',
+          title: 'Publish the next batch as jazz shorts',
+          detail: 'Ship 3 jazz shorts this week.',
+          evidence: ['Jazz shorts median 2500 vs lofi 300.'],
+        }),
+        blueprintFinding({
+          id: 'act-2',
+          title: 'Take a third snapshot in 7–14 days',
+          detail: 'A third snapshot shows whether the pivot holds.',
+          evidence: ['Two snapshots cannot show a trend.'],
+        }),
+      ],
+    },
+  ],
+  blueprintInput: {
+    channel_id: 'UCtest',
+    compared_snapshots: ['2026-11-01', '2026-11-15'],
+    positioning_now: 'Jazz channel (60%), mostly shorts, led by keywords jazz, night, live',
+    niche_shift: {
+      from: 'Music (80%)',
+      to: 'Music (60%)',
+      evidence: ['Top category A: Music 80%', 'Top category B: Music 60%'],
+    },
+    proven_patterns: ['lofi'],
+    emerging_patterns: ['jazz', 'night'],
+    declining_patterns: ['lofi'],
+    opportunities: ['Jazz shorts are outperforming the channel median'],
+    recommendation: 'follow',
+    recommendation_reason: 'Recent median views rose while jazz emerged.',
+  },
+  limitations: ['Two snapshots can only say "B differs from A" — trend needs a third.'],
+  ...over,
+})
+
+test('blueprint: steps come from the report itself, nothing invented', () => {
+  const bp = generateBlueprint(blueprintReport())
+  assert.equal(bp.channelId, 'UCtest')
+  assert.equal(bp.reportId, 7)
+  assert.equal(bp.recommendation, 'follow')
+  const titles = bp.steps.map((s) => s.title)
+  assert.ok(titles.includes('Jazz shorts are outperforming the channel median'), 'opportunity step')
+  assert.ok(titles.includes('Publish the next batch as jazz shorts'), 'action step')
+  assert.ok(titles.includes('Take a third snapshot in 7–14 days'), 'snapshot step kept once')
+  assert.equal(titles.filter((t) => /snapshot/i.test(t)).length, 1, 'snapshot step not duplicated')
+  const emerging = bp.steps.find((s) => s.source === 'emerging')
+  assert.ok(emerging, 'emerging step exists on a follow verdict')
+  assert.ok(emerging.title.includes('jazz'), 'emerging step names the pattern')
+  const declining = bp.steps.find((s) => s.source === 'declining')
+  assert.ok(declining, 'declining step exists')
+  assert.ok(declining.title.includes('lofi'), 'declining step names the pattern')
+  assert.ok(bp.steps.length <= 8, 'steps capped at 8')
+  // Every step cites its source evidence.
+  for (const s of bp.steps) {
+    assert.ok(s.why.length > 0, `step "${s.title}" has a why`)
+    assert.ok(s.detail.length > 0, `step "${s.title}" has a detail`)
+  }
+  // The Markdown document carries the same content.
+  assert.ok(bp.markdown.includes('# Channel Blueprint — UCtest'), 'doc title')
+  assert.ok(bp.markdown.includes('## Recommendation'), 'doc recommendation section')
+  assert.ok(bp.markdown.includes('FOLLOW'), 'doc verdict')
+  assert.ok(bp.markdown.includes('## Action plan'), 'doc action plan')
+  assert.ok(bp.markdown.includes('- [ ]'), 'doc checklist items')
+  assert.ok(bp.markdown.includes('## Honest limits'), 'doc limits section')
+  assert.ok(bp.markdown.includes('Two snapshots can only say'), 'doc keeps the single-interval limit')
+  assert.equal(blueprintToMarkdown(bp), bp.markdown, 'markdown is deterministic')
+})
+
+test('blueprint: an avoid verdict skips the emerging step', () => {
+  const report = blueprintReport()
+  report.blueprintInput = { ...report.blueprintInput, recommendation: 'avoid' }
+  const bp = generateBlueprint(report)
+  assert.equal(bp.steps.some((s) => s.source === 'emerging'), false, 'no emerging step on avoid')
+  assert.ok(bp.steps.some((s) => s.source === 'declining'), 'declining step still present')
+})
+
+test('blueprint: an empty report still yields the snapshot step and honest limits', () => {
+  const report = blueprintReport({
+    sections: [],
+    blueprintInput: {
+      channel_id: 'UCtest',
+      compared_snapshots: ['2026-11-01', '2026-11-15'],
+      positioning_now: 'Positioning could not be read from this snapshot.',
+      niche_shift: { from: '—', to: '—', evidence: [] },
+      proven_patterns: [],
+      emerging_patterns: [],
+      declining_patterns: [],
+      opportunities: [],
+      recommendation: 'differentiate',
+      recommendation_reason: 'No clear verdict from one interval.',
+    },
+  })
+  const steps = buildBlueprintSteps(report)
+  assert.equal(steps.length, 1, 'only the standing snapshot step')
+  assert.equal(steps[0].title, 'Take a third snapshot in 7–14 days')
+  const bp = generateBlueprint(report)
+  assert.ok(bp.markdown.includes('No emerging pattern in this interval.'), 'empty patterns stated, not invented')
+  assert.ok(bp.markdown.includes('No evidence-gated opportunity in this interval.'), 'empty opportunities stated')
+})
+
+/* ---------------- Downloader format parser (Phase 12) ---------------- */
+
+const rickAstleyJ = JSON.parse(
+  readFileSync(new URL('./fixtures/rick-astley-j.json', import.meta.url), 'utf8'),
+)
+
+test('downloader: parseFormats turns a real -J dump into picker entries', () => {
+  const { videoFormats, audioFormats } = parseFormats(rickAstleyJ)
+  // Best entry first, then one entry per height, tallest first.
+  assert.equal(videoFormats[0].id, 'best', 'best entry first')
+  assert.equal(videoFormats[0].selector, 'bv*+ba/b', 'best selector merges best video + audio')
+  const heights = videoFormats.slice(1).map((f) => f.height)
+  assert.deepEqual(heights, [...heights].sort((a, b) => b - a), 'heights tallest first')
+  assert.ok(heights.includes(1080), '1080p offered')
+  assert.ok(heights.includes(2160), '2160p offered')
+  assert.ok(heights.includes(144), 'lowest height offered')
+  for (const f of videoFormats.slice(1)) {
+    assert.equal(f.kind, 'video')
+    assert.equal(f.ext, 'mp4', 'video entries are mp4 (merge cleanly with m4a)')
+    assert.ok(f.selector.endsWith('+140/b'), `video ${f.id} merges with best audio 140`)
+    assert.ok(f.estimatedBytes !== null && f.estimatedBytes > 0, `video ${f.id} has an estimated size`)
+    assert.ok(f.sizeLabel.startsWith('~'), `video ${f.id} shows a human size`)
+  }
+  const v1080 = videoFormats.find((f) => f.height === 1080)
+  assert.equal(v1080.codec, 'AVC', '1080p picks the AVC stream')
+  assert.ok(v1080.sizeLabel.endsWith('MB'), '1080p size in MB')
+  // Audio entries: best bitrate first, all audio-only.
+  assert.equal(audioFormats[0].id, '140', 'best audio is 140 (m4a)')
+  const abrs = audioFormats.map((f) => Number(f.label.split(' ')[0]))
+  assert.deepEqual(abrs, [...abrs].sort((a, b) => b - a), 'audio sorted by bitrate desc')
+  for (const f of audioFormats) {
+    assert.equal(f.kind, 'audio')
+    assert.equal(f.height, null)
+    assert.equal(f.selector, f.id, 'audio selector is the bare format id')
+  }
+  // No combined formats in the dump — the parser never invents one.
+  assert.ok(videoFormats.every((f) => f.selector.includes('+') || f.id === 'best'), 'every video entry is a merge pair')
+})
+
+test('downloader: parseFormats on empty input yields empty lists, not a crash', () => {
+  assert.deepEqual(parseFormats({}), { videoFormats: [], audioFormats: [] })
+  assert.deepEqual(parseFormats({ formats: [] }), { videoFormats: [], audioFormats: [] })
+  assert.deepEqual(parseFormats({ duration: 213, formats: [{ format_id: '18', ext: 'mp4', vcodec: 'avc1', acodec: 'mp4a', height: 360, tbr: 500 }] }), {
+    videoFormats: [],
+    audioFormats: [],
+  }, 'a combined format is NOT offered as a video-only merge pair')
+})
+
+test('downloader: custom options are tokenized and the denylist holds', () => {
+  assert.deepEqual(tokenizeOptions('--sponsorblock-remove all'), ['--sponsorblock-remove', 'all'])
+  assert.deepEqual(tokenizeOptions('--sponsorblock-remove "all,chapter"'), ['--sponsorblock-remove', 'all,chapter'])
+  assert.deepEqual(validateCustomOptions('--sponsorblock-remove all'), ['--sponsorblock-remove', 'all'])
+  assert.deepEqual(validateCustomOptions(''), [])
+  for (const bad of [
+    '--exec echo hi',
+    '--exec-after-download rm -rf /',
+    '--cookies cookies.txt',
+    '--cookies-from-browser chrome',
+    '--username bob --password secret',
+    '--config-location ~/.config',
+    '--batch-file list.txt',
+    '--output /tmp/evil.mp4',
+    '-o /tmp/evil.mp4',
+    '--format 137',
+    '-f 137',
+    '--ffmpeg-location /tmp',
+    '--js-runtime node:/tmp/node',
+    '--skip-download',
+    '--simulate',
+    '--dump-json',
+  ]) {
+    assert.throws(
+      () => validateCustomOptions(bad),
+      (err) => err instanceof DownloaderError && err.code === 'blocked_option',
+      `"${bad}" must be blocked`,
+    )
+  }
+})
+
+test('downloader: formatBytes + progress line parsing', () => {
+  assert.equal(formatBytes(null), 'unknown size')
+  assert.equal(formatBytes(0), 'unknown size')
+  assert.equal(formatBytes(1024), '~1.0 KB')
+  assert.equal(formatBytes(80911999 + 3449447), '~80.5 MB')
+  const parsed = parseDownloadProgressLine('[download]  45.2% of 1.23GiB at 2.10MiB/s ETA 00:30')
+  assert.ok(parsed, 'progress line parses')
+  assert.equal(parsed.percent, 45.2)
+  assert.equal(parsed.totalBytes, Math.round(1.23 * 1024 ** 3))
+  assert.equal(parsed.speedLabel, '2.10MiB/s')
+  assert.equal(parsed.etaLabel, '00:30')
+  assert.equal(parseDownloadProgressLine('[download] Destination: /tmp/x.mp4'), null, 'non-progress line ignored')
+  assert.equal(parseDownloadProgressLine('[Merger] Merging formats into "x.mp4"'), null, 'merger line ignored')
 })

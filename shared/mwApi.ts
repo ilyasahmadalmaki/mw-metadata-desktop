@@ -9,6 +9,7 @@
 import type {
   BulkProgress,
   BulkResult,
+  ChannelBlueprint,
   DnaCompareResult,
   DnaEvent,
   DnaEvolutionReport,
@@ -21,6 +22,12 @@ import type {
   SingleResult,
 } from '../electron/engine/types.js'
 import type { DnaFeatureProfile } from '../electron/engine/dna.js'
+import type {
+  DownloadOptions,
+  DownloadProgress,
+  DownloaderInfo,
+  DownloaderSearchEntry,
+} from '../electron/engine/downloader.js'
 import type { ExportPayload, ExportResult, ImportResult } from '../electron/engine/exporter.js'
 import type { HistoryEntry, HistoryStats } from '../electron/engine/history.js'
 import type { WaybackCapture } from '../electron/engine/archive.js'
@@ -30,6 +37,7 @@ export type {
   Aggregates,
   BulkProgress,
   BulkResult,
+  ChannelBlueprint,
   ChannelSummary,
   DnaCompareResult,
   DnaEvent,
@@ -52,6 +60,15 @@ export type {
   VideoSummary,
 } from '../electron/engine/types.js'
 export type { DnaFeatureProfile } from '../electron/engine/dna.js'
+export type {
+  DownloadOptions,
+  DownloadOutputFormat,
+  DownloadProgress,
+  DownloadStatus,
+  DownloaderFormat,
+  DownloaderInfo,
+  DownloaderSearchEntry,
+} from '../electron/engine/downloader.js'
 export type { HistoryEntry, HistoryKind, HistoryStats } from '../electron/engine/history.js'
 export type {
   ExportPayload,
@@ -121,6 +138,7 @@ export type ModuleId =
   | 'api'
   | 'history'
   | 'dna'
+  | 'downloader'
   | 'settings'
 
 export interface MwApi {
@@ -181,6 +199,18 @@ export interface MwApi {
   dnaSnapshotProfile(snapshotId: number): Promise<DnaFeatureProfile | null>
   /** Detected shift events for one channel, newest first. */
   dnaListEvents(channelId: string): Promise<DnaEvent[]>
+  /** Channel Blueprint for a stored evolution report (wizard steps + Markdown doc), or null. Generated on demand — never stored. */
+  dnaBlueprint(reportId: number): Promise<ChannelBlueprint | null>
+  /** YouTube Downloader (Phase 12): fetch a video's info + format list (no download). */
+  downloadInfo(url: string): Promise<DownloaderInfo>
+  /** YouTube Downloader: in-app search via yt-dlp (no API quota). */
+  downloadSearch(query: string): Promise<DownloaderSearchEntry[]>
+  /** YouTube Downloader: start a download job. Progress arrives via onDownloadProgress; resolves with the saved file path. */
+  downloadStart(jobId: string, url: string, options: DownloadOptions): Promise<string>
+  /** YouTube Downloader: cancel a running download job. Returns true when a job was running. */
+  downloadCancel(jobId: string): Promise<boolean>
+  /** Subscribe to download progress events. Returns an unsubscribe function. */
+  onDownloadProgress(cb: (progress: DownloadProgress) => void): () => void
   /** History (SQLite): list, delete one entry, clear all, counts. */
   historyList(query?: string, limit?: number): Promise<HistoryEntry[]>
   historyDelete(id: number): Promise<boolean>

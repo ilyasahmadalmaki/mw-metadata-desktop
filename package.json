@@ -35,6 +35,7 @@
     "build:electron": "tsc -p tsconfig.electron.json && npx esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/preload.cjs && node scripts/copy-sql-wasm.mjs",
     "dev": "npm run build:electron && concurrently -k -n renderer,app \"vite\" \"cross-env MW_DEV=1 electron .\"",
     "dist:win": "electron-builder --win nsis --x64",
+    "fetch-binaries": "node scripts/fetch-binaries.mjs",
     "pack": "electron-builder --dir",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.electron.json",
@@ -45,5 +46,5 @@
     "dist:win-portable": "electron-builder --win portable --x64"
   },
   "type": "module",
-  "version": "0.10.0"
+  "version": "0.12.0"
 }

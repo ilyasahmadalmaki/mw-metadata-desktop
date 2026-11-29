@@ -48,6 +48,8 @@ app.whenReady().then(async () => {
   const archive = await import(`file://${path.join(DIST, 'archive.js')}`)
   const snapshots = await import(`file://${path.join(DIST, 'snapshots.js')}`)
   const dna = await import(`file://${path.join(DIST, 'dna.js')}`)
+  const blueprint = await import(`file://${path.join(DIST, 'blueprint.js')}`)
+  const downloader = await import(`file://${path.join(DIST, 'downloader.js')}`)
 
   const { ApiError, apiErrorFromBody, getQuotaUser, pace } = youtubeApi
   const { lookupSingle, runBulk, runSearch, buildVideoSummary, buildAggregates, buildLocalizations, buildChannelSummary, buildPlaylistSummary } = services
@@ -640,6 +642,147 @@ app.whenReady().then(async () => {
     eq(await history.getDnaReport(res.savedId), null, 'gone after delete')
     await history.deleteDnaSnapshot(idA)
     await history.deleteDnaSnapshot(idB)
+  })
+
+  await test('dna blueprint generates steps + markdown from a stored report', async () => {
+    const rowsA = [0, 1, 2, 3].map((i) =>
+      dnaRow({
+        videoId: `ba${i}`,
+        title: `Lofi Hip Hop Radio — Beats to Relax ${i}`,
+        publishedAt: `2026-10-0${1 + i}T00:00:00Z`,
+        durationSeconds: 3600,
+        viewCount: String(100 * (i + 1)),
+        likeCount: '10',
+        commentCount: '1',
+        categoryId: '10',
+        tags: ['lofi'],
+        description: 'A lofi mix.',
+      }),
+    )
+    const rowsB = [0, 1, 2, 3].map((i) =>
+      dnaRow({
+        videoId: `bb${i}`,
+        title: `Jazz Night Live ${i}`,
+        publishedAt: `2026-11-0${1 + i}T00:00:00Z`,
+        durationSeconds: 45,
+        viewCount: String(2000 + i * 100),
+        likeCount: '20',
+        commentCount: '2',
+        categoryId: '22',
+        tags: ['jazz'],
+        description: 'Jazz live.',
+        thumbnailStatus: 'fallback',
+        thumbnailResolution: 'high',
+      }),
+    )
+    const idA = await history.createDnaSnapshot(
+      dnaSnap('UCtest-blueprint', '2026-11-01T00:00:00Z', 4),
+      rowsA,
+      dna.flattenFeatures(dna.extractFeatures(rowsA, '2026-11-01T00:00:00Z')),
+    )
+    const idB = await history.createDnaSnapshot(
+      dnaSnap('UCtest-blueprint', '2026-11-15T00:00:00Z', 4),
+      rowsB,
+      dna.flattenFeatures(dna.extractFeatures(rowsB, '2026-11-15T00:00:00Z')),
+    )
+    const res = await snapshots.compareDnaSnapshots(idA, idB)
+    ok(res.report, `report built (error: ${res.error?.message ?? ''})`)
+    const stored = await history.getDnaReport(res.savedId)
+    ok(stored, 'report readable from the store')
+    const bp = blueprint.generateBlueprint(stored)
+    eq(bp.channelId, 'UCtest-blueprint', 'blueprint channel')
+    eq(bp.reportId, res.savedId, 'blueprint report id')
+    ok(bp.steps.length >= 1, `at least one step (got ${bp.steps.length})`)
+    ok(bp.steps.some((s) => /snapshot/i.test(s.title)), 'third-snapshot step present')
+    ok(bp.steps.every((s) => s.why.length > 0), 'every step has a why')
+    includes(bp.markdown, '# Channel Blueprint — UCtest-blueprint', 'doc title')
+    includes(bp.markdown, '## Action plan', 'doc action plan')
+    includes(bp.markdown, '## Honest limits', 'doc limits')
+    ok(bp.limitations.length >= 1, 'limitations travel with the blueprint')
+    eq(await history.getDnaReport(999997), null, 'missing report reads as null')
+    await history.deleteDnaSnapshot(idA)
+    await history.deleteDnaSnapshot(idB)
+    eq(await history.getDnaReport(res.savedId), null, 'report cascade-deleted with its snapshots')
+  })
+
+  /* ---------- YouTube Downloader (Phase 12) ---------- */
+  await test('downloader binaries resolve on this machine (Linux dev yt-dlp + system ffmpeg/node)', () => {
+    const bins = downloader.resolveBinaries()
+    ok(bins.ytdlp.endsWith('bin/linux/yt-dlp'), `yt-dlp at ${bins.ytdlp}`)
+    ok(bins.ffmpeg.length > 0, `ffmpeg at ${bins.ffmpeg}`)
+    ok(bins.node !== null, `node at ${bins.node}`)
+    ok(bins.downloadsDir.length > 0, `downloads dir ${bins.downloadsDir}`)
+  })
+
+  await test('downloader getVideoInfo fetches Rick Astley with a real format list', async () => {
+    const info = await downloader.getVideoInfo('https://youtu.be/dQw4w9WgXcQ')
+    eq(info.id, 'dQw4w9WgXcQ', 'video id')
+    includes(info.title, 'Never Gonna Give You Up', 'title')
+    eq(info.durationSeconds, 213, 'duration 3:33')
+    ok(info.videoFormats.length >= 5, `${info.videoFormats.length} video formats`)
+    ok(info.audioFormats.length >= 3, `${info.audioFormats.length} audio formats`)
+    ok(info.videoFormats.some((f) => f.height === 1080), '1080p offered')
+    ok(info.videoFormats[0].id === 'best', 'best entry first')
+    ok(info.audioFormats[0].id === '140', 'best audio first')
+  })
+
+  await test('downloader getVideoInfo rejects a non-YouTube URL without spawning yt-dlp', async () => {
+    let caught = null
+    try {
+      await downloader.getVideoInfo('https://example.com/not-a-video')
+    } catch (err) {
+      caught = err
+    }
+    ok(caught !== null, 'an error was thrown')
+    eq(caught?.code, 'invalid_url', 'invalid_url code')
+  })
+
+  await test('downloader searchVideos returns entries via ytsearch (no API quota)', async () => {
+    const results = await downloader.searchVideos('lofi hip hop radio', 3)
+    ok(results.length >= 1, `${results.length} result(s)`)
+    ok(results.every((r) => r.id.length > 0 && r.title.length > 0), 'every entry has id + title')
+    ok(results.every((r) => r.url.includes('youtu')), 'every entry links back to YouTube')
+  })
+
+  await test('downloader start + cancel kills a 1080p download mid-flight', async () => {
+    const events = []
+    const jobId = `harness-cancel-${Date.now()}`
+    const promise = downloader.startDownload({
+      jobId,
+      url: 'https://youtu.be/dQw4w9WgXcQ',
+      options: {
+        mode: 'video',
+        formatSelector: '270+140/b',
+        rangeStartSeconds: null,
+        rangeEndSeconds: null,
+        subtitles: false,
+        subtitleLang: 'en',
+        outputFormat: 'auto',
+        customOptions: '',
+      },
+      onProgress: (p) => events.push(p),
+    })
+    // Let it get past 'starting' into real downloading, then cancel.
+    // Startup (player challenge + fragment setup) can take a while, so
+    // wait for an actual downloading event instead of a fixed sleep.
+    let waitedMs = 0
+    while (!events.some((p) => p.status === 'downloading') && waitedMs < 25000) {
+      await sleep(500)
+      waitedMs += 500
+    }
+    ok(events.some((p) => p.status === 'downloading'), 'saw downloading progress before cancel')
+    eq(downloader.cancelDownload(jobId), true, 'cancel reports a running job')
+    let caught = null
+    try {
+      await promise
+    } catch (err) {
+      caught = err
+    }
+    ok(caught !== null, 'the download promise rejects on cancel')
+    eq(caught?.code, 'cancelled', 'cancelled code')
+    ok(events.some((p) => p.status === 'downloading'), 'saw downloading progress before cancel')
+    ok(events.some((p) => p.status === 'cancelled'), 'saw the cancelled event')
+    eq(downloader.cancelDownload(jobId), false, 'a second cancel reports nothing running')
   })
 
   await test('dna compare on two live @Google snapshots (100 vs 250)', async () => {

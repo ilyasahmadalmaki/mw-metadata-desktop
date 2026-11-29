@@ -1,7 +1,8 @@
-import { ArrowLeftRight, Camera, Download, Trash2 } from 'lucide-react'
+import { ArrowLeftRight, Camera, Download, Map as MapIcon, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type {
   BulkProgress,
+  ChannelBlueprint,
   DnaEvent,
   DnaEvolutionReport,
   DnaFeatureProfile,
@@ -47,6 +48,16 @@ function sectionText(section: DnaReportSection): string {
   }
   if (section.note) lines.push(section.note)
   return lines.join('\n')
+}
+
+function downloadBlueprintMd(bp: ChannelBlueprint) {
+  const blob = new Blob([bp.markdown], { type: 'text/markdown' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `channel-blueprint-${bp.channelId}-${bp.comparedSnapshots[0]}-to-${bp.comparedSnapshots[1]}.md`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 function downloadReportJson(report: DnaEvolutionReport) {
@@ -112,6 +123,10 @@ export function DnaTrackerPage() {
   const [comparing, setComparing] = useState(false)
   const [compareError, setCompareError] = useState<string | null>(null)
   const [activeReport, setActiveReport] = useState<DnaEvolutionReport | null>(null)
+  const [blueprint, setBlueprint] = useState<ChannelBlueprint | null>(null)
+  const [blueprintLoading, setBlueprintLoading] = useState(false)
+  const [blueprintError, setBlueprintError] = useState<string | null>(null)
+  const [doneSteps, setDoneSteps] = useState<string[]>([])
   const [profileA, setProfileA] = useState<DnaFeatureProfile | null>(null)
   const [profileB, setProfileB] = useState<DnaFeatureProfile | null>(null)
   const [videosA, setVideosA] = useState<DnaSnapshotVideo[]>([])
@@ -250,11 +265,37 @@ export function DnaTrackerPage() {
 
   const openReport = (report: DnaEvolutionReport) => {
     setActiveReport(report)
+    setBlueprint(null)
+    setBlueprintError(null)
+    setDoneSteps([])
     setProfileA(null)
     setProfileB(null)
     setVideosA([])
     setVideosB([])
     void loadDashboard(report)
+  }
+
+  const generateBlueprint = async () => {
+    if (!activeReport?.id || blueprintLoading) return
+    setBlueprintLoading(true)
+    setBlueprintError(null)
+    try {
+      const bp = await mw().dnaBlueprint(activeReport.id)
+      if (!bp) {
+        setBlueprintError('Blueprint could not be generated for this report.')
+        return
+      }
+      setBlueprint(bp)
+      setDoneSteps([])
+    } catch (err) {
+      setBlueprintError(err instanceof Error ? err.message : 'Blueprint failed.')
+    } finally {
+      setBlueprintLoading(false)
+    }
+  }
+
+  const toggleStep = (id: string) => {
+    setDoneSteps((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
   const compareSelected = async () => {
@@ -689,6 +730,120 @@ export function DnaTrackerPage() {
               </span>{' '}
               {activeReport.blueprintInput.recommendation_reason}
             </p>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-edge dark:bg-panel">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                <MapIcon className="h-4 w-4 text-violet-500" />
+                Channel Blueprint
+              </h4>
+              {blueprint ? (
+                <div className="flex gap-2">
+                  <CopyButton text={blueprint.markdown} label="Copy blueprint" />
+                  <button
+                    type="button"
+                    onClick={() => downloadBlueprintMd(blueprint)}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-white/5 dark:hover:text-zinc-200"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download .md
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            {!blueprint ? (
+              <>
+                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
+                  Turn this report into a step-by-step action plan plus an exportable strategy
+                  document — built only from what the two snapshots actually show.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void generateBlueprint()}
+                  disabled={blueprintLoading}
+                  className="mt-3 inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
+                >
+                  {blueprintLoading ? 'Generating…' : 'Generate Blueprint'}
+                </button>
+                {blueprintError ? (
+                  <p className="mt-2 text-sm text-red-600 dark:text-red-400">{blueprintError}</p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
+                  <span className="font-medium text-zinc-900 dark:text-zinc-100">Recommendation: </span>
+                  <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">
+                    {blueprint.recommendation}
+                  </span>{' '}
+                  {blueprint.recommendationReason}
+                </p>
+                <div className="mt-3">
+                  <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                    <span>
+                      {doneSteps.length} / {blueprint.steps.length} steps done
+                    </span>
+                    <span>
+                      {blueprint.steps.length > 0
+                        ? `${Math.round((doneSteps.length / blueprint.steps.length) * 100)}%`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 overflow-hidden rounded bg-zinc-100 dark:bg-panel2">
+                    <div
+                      className="h-full rounded bg-violet-500 transition-all"
+                      style={{
+                        width: `${
+                          blueprint.steps.length > 0
+                            ? (doneSteps.length / blueprint.steps.length) * 100
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <ul className="mt-3 space-y-3">
+                  {blueprint.steps.map((step) => {
+                    const done = doneSteps.includes(step.id)
+                    return (
+                      <li key={step.id} className="flex gap-3">
+                        <input
+                          type="checkbox"
+                          checked={done}
+                          onChange={() => toggleStep(step.id)}
+                          aria-label={`Mark step done: ${step.title}`}
+                          className="mt-1 h-4 w-4 shrink-0 accent-violet-600"
+                        />
+                        <div className="min-w-0">
+                          <p
+                            className={`text-sm font-medium ${
+                              done
+                                ? 'text-zinc-400 line-through dark:text-zinc-500'
+                                : 'text-zinc-900 dark:text-zinc-100'
+                            }`}
+                          >
+                            {step.title}
+                            <span className="ml-2 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:bg-white/5 dark:text-zinc-400">
+                              {step.timebox}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-300">{step.detail}</p>
+                          <p className="mt-0.5 text-xs italic text-zinc-400 dark:text-zinc-500">
+                            Why: {step.why}
+                          </p>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                {blueprint.limitations.length > 0 ? (
+                  <p className="mt-3 text-[11px] italic text-zinc-400 dark:text-zinc-500">
+                    Limits: {blueprint.limitations[0]}
+                  </p>
+                ) : null}
+              </>
+            )}
           </div>
 
           {activeReport.sections.map((section) => (

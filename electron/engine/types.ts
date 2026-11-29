@@ -309,6 +309,38 @@ export interface DnaEvent {
   createdAt: string
 }
 
+/* ---------------- Blueprint Generator (Phase 3, Stage 11a) ---------------- */
+
+/** One concrete step in the channel blueprint wizard. */
+export interface BlueprintStep {
+  id: string
+  title: string
+  detail: string
+  /** Plain-language evidence for why this step matters. */
+  why: string
+  timebox: 'This week' | 'Next 2 weeks' | 'Ongoing'
+  source: 'opportunity' | 'action' | 'emerging' | 'declining'
+}
+
+export interface ChannelBlueprint {
+  channelId: string
+  reportId: number | null
+  generatedAt: string
+  comparedSnapshots: [string, string]
+  positioningNow: string
+  nicheShift: { from: string; to: string; evidence: string[] }
+  recommendation: 'follow' | 'differentiate' | 'avoid'
+  recommendationReason: string
+  provenPatterns: string[]
+  emergingPatterns: string[]
+  decliningPatterns: string[]
+  opportunities: string[]
+  steps: BlueprintStep[]
+  /** The exportable strategy document (Markdown). */
+  markdown: string
+  limitations: string[]
+}
+
 export interface DnaCompareResult {
   report: DnaEvolutionReport | null
   savedId: number | null

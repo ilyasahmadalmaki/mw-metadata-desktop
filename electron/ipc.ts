@@ -12,6 +12,13 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { waybackForVideo } from './engine/archive.js'
+import { generateBlueprint } from './engine/blueprint.js'
+import {
+  cancelDownload,
+  getVideoInfo,
+  searchVideos,
+  startDownload,
+} from './engine/downloader.js'
 import {
   downloadThumbnail,
   exportData,
@@ -39,6 +46,7 @@ import type {
   ApiEndpoint,
   ApiExploreResult,
   BulkResult,
+  ChannelBlueprint,
   DnaCompareResult,
   DnaEvent,
   DnaEvolutionReport,
@@ -47,6 +55,9 @@ import type {
   DnaSnapshotResult,
   DnaSnapshotVideo,
   DnaVideoLimit,
+  DownloadOptions,
+  DownloaderInfo,
+  DownloaderSearchEntry,
   ExportPayload,
   ExportResult,
   ImportResult,
@@ -379,6 +390,42 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle('mw:dna-list-events', (_event, channelId: string): Promise<DnaEvent[]> => {
     return listDnaEvents(channelId)
+  })
+
+  ipcMain.handle(
+    'mw:dna-blueprint',
+    async (_event, reportId: number): Promise<ChannelBlueprint | null> => {
+      const report = await getDnaReport(reportId)
+      return report ? generateBlueprint(report) : null
+    },
+  )
+
+  /* ---------------- YouTube Downloader (Phase 12) ---------------- */
+  ipcMain.handle(
+    'mw:download-info',
+    (_event, url: string): Promise<DownloaderInfo> => getVideoInfo(url),
+  )
+
+  ipcMain.handle(
+    'mw:download-search',
+    (_event, query: string): Promise<DownloaderSearchEntry[]> => searchVideos(query, 5),
+  )
+
+  ipcMain.handle(
+    'mw:download-start',
+    (_event, jobId: string, url: string, options: DownloadOptions): Promise<string> =>
+      startDownload({
+        jobId,
+        url,
+        options,
+        onProgress: (progress) => {
+          win.webContents.send('mw:download-progress', progress)
+        },
+      }),
+  )
+
+  ipcMain.handle('mw:download-cancel', (_event, jobId: string): Promise<boolean> => {
+    return Promise.resolve(cancelDownload(jobId))
   })
 
   ipcMain.handle('mw:metadata-search', (_event, params: SearchParams): Promise<SearchResult> => {

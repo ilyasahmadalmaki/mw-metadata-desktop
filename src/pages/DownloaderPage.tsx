@@ -1,0 +1,580 @@
+/**
+ * YouTube Downloader page (Phase 12) — modeled on the ytDownloader UI
+ * the user screenshotted: URL + in-app search, Video/Audio tabs, a format
+ * picker with sizes, a Download button, and a "More options" panel
+ * (time range, subtitles, output format, custom yt-dlp options).
+ *
+ * Downloads always land in the system Downloads folder. Single video
+ * only — a playlist URL fetches one video (the engine passes
+ * --no-playlist). Progress comes from the main process over IPC.
+ */
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSearch,
+  FolderOpen,
+  Play,
+  Search,
+  Square,
+  XCircle,
+} from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type {
+  DownloadOptions,
+  DownloadOutputFormat,
+  DownloadProgress,
+  DownloaderFormat,
+  DownloaderInfo,
+  DownloaderSearchEntry,
+} from '../../shared/mwApi'
+import { ModuleShell } from '../components/ModuleShell'
+import { mw } from '../lib/mw'
+
+const inputClass =
+  'h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
+
+const selectClass =
+  'h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
+
+const primaryBtn =
+  'inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-60'
+
+const ghostBtn =
+  'inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-200 dark:hover:bg-white/5'
+
+function formatDuration(totalSeconds: number | null): string {
+  if (totalSeconds === null) return '—'
+  const h = Math.floor(totalSeconds / 3600)
+  const m = Math.floor((totalSeconds % 3600) / 60)
+  const s = Math.floor(totalSeconds % 60)
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m)
+  const ss = String(s).padStart(2, '0')
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+function formatCount(n: number | null): string {
+  if (n === null) return '—'
+  return n.toLocaleString('en-US')
+}
+
+/** Parse "mm:ss", "hh:mm:ss", or plain seconds into seconds. Null when invalid. */
+function parseTimeInput(value: string): number | null {
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  const parts = trimmed.split(':').map((p) => Number(p))
+  if (parts.some((p) => !Number.isFinite(p) || p < 0)) return null
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  return null
+}
+
+export function DownloaderPage() {
+  const [url, setUrl] = useState('')
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [searchResults, setSearchResults] = useState<DownloaderSearchEntry[]>([])
+  const [fetchingInfo, setFetchingInfo] = useState(false)
+  const [info, setInfo] = useState<DownloaderInfo | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<'video' | 'audio'>('video')
+  const [videoFormatId, setVideoFormatId] = useState('best')
+  const [audioFormatId, setAudioFormatId] = useState('')
+  const [rangeStart, setRangeStart] = useState('')
+  const [rangeEnd, setRangeEnd] = useState('')
+  const [subtitles, setSubtitles] = useState(false)
+  const [subtitleLang, setSubtitleLang] = useState('en')
+  const [outputFormat, setOutputFormat] = useState<DownloadOutputFormat>('auto')
+  const [customOptions, setCustomOptions] = useState('')
+  const [showMore, setShowMore] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [progress, setProgress] = useState<DownloadProgress | null>(null)
+  const [savedPath, setSavedPath] = useState<string | null>(null)
+  const jobIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const unsubscribe = mw().onDownloadProgress((p) => {
+      if (p.jobId === jobIdRef.current) setProgress(p)
+    })
+    return unsubscribe
+  }, [])
+
+  const downloading = progress !== null && (progress.status === 'starting' || progress.status === 'downloading' || progress.status === 'merging')
+  const done = progress !== null && progress.status === 'done'
+  const failed = progress !== null && progress.status === 'failed'
+  const cancelled = progress !== null && progress.status === 'cancelled'
+
+  const activeFormats: DownloaderFormat[] =
+    mode === 'video' ? (info?.videoFormats ?? []) : (info?.audioFormats ?? [])
+  const selectedFormatId = mode === 'video' ? videoFormatId : audioFormatId
+  const selectedFormat = activeFormats.find((f) => f.id === selectedFormatId) ?? activeFormats[0] ?? null
+
+  const fetchInfo = async (targetUrl: string) => {
+    const trimmed = targetUrl.trim()
+    if (!trimmed) return
+    setFetchingInfo(true)
+    setInfo(null)
+    setError(null)
+    setProgress(null)
+    setSavedPath(null)
+    setSearchResults([])
+    try {
+      const result = await mw().downloadInfo(trimmed)
+      setInfo(result)
+      setUrl(trimmed)
+      if (result.videoFormats.length > 0) setVideoFormatId(result.videoFormats[0].id)
+      if (result.audioFormats.length > 0) setAudioFormatId(result.audioFormats[0].id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fetch video info.')
+    } finally {
+      setFetchingInfo(false)
+    }
+  }
+
+  const runSearch = async () => {
+    const trimmed = query.trim()
+    if (!trimmed) return
+    setSearching(true)
+    setError(null)
+    setSearchResults([])
+    try {
+      const results = await mw().downloadSearch(trimmed)
+      setSearchResults(results)
+      if (results.length === 0) setError('No results found for that search.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Search failed.')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const startDownload = async () => {
+    if (!info || !selectedFormat) return
+    const startSeconds = parseTimeInput(rangeStart)
+    const endSeconds = parseTimeInput(rangeEnd)
+    if (rangeStart.trim() !== '' && startSeconds === null) {
+      setError('Start time is not a valid time (use mm:ss).')
+      return
+    }
+    if (rangeEnd.trim() !== '' && endSeconds === null) {
+      setError('End time is not a valid time (use mm:ss).')
+      return
+    }
+    if (startSeconds !== null && endSeconds !== null && endSeconds <= startSeconds) {
+      setError('End time must be after the start time.')
+      return
+    }
+    if (info.durationSeconds !== null) {
+      if (startSeconds !== null && startSeconds >= info.durationSeconds) {
+        setError('Start time is past the end of the video.')
+        return
+      }
+      if (endSeconds !== null && endSeconds > info.durationSeconds) {
+        setError('End time is past the end of the video.')
+        return
+      }
+    }
+    const id = `download-${Date.now()}`
+    jobIdRef.current = id
+    setJobId(id)
+    setError(null)
+    setProgress({
+      jobId: id,
+      status: 'starting',
+      percent: 0,
+      downloadedBytes: null,
+      totalBytes: null,
+      speedLabel: null,
+      etaLabel: null,
+      message: 'Starting download…',
+      filePath: null,
+      error: null,
+    })
+    setSavedPath(null)
+    const options: DownloadOptions = {
+      mode,
+      formatSelector: selectedFormat.selector,
+      rangeStartSeconds: startSeconds,
+      rangeEndSeconds: endSeconds,
+      subtitles,
+      subtitleLang,
+      outputFormat,
+      customOptions,
+    }
+    try {
+      const filePath = await mw().downloadStart(id, info.webpageUrl || url, options)
+      setSavedPath(filePath)
+    } catch (err) {
+      // The progress event already carries 'cancelled'/'failed'; only show
+      // a message box for a real failure.
+      if (jobIdRef.current === id && progress?.status !== 'cancelled') {
+        setError(err instanceof Error ? err.message : 'Download failed.')
+      }
+    }
+  }
+
+  const cancelDownload = async () => {
+    if (!jobId) return
+    await mw().downloadCancel(jobId)
+  }
+
+  const reveal = async () => {
+    if (savedPath) await mw().revealFile(savedPath)
+  }
+
+  return (
+    <ModuleShell
+      title="Downloader"
+      description="Download a YouTube video or its audio with the bundled yt-dlp. Files save to your system Downloads folder."
+    >
+      <div className="space-y-4">
+        {/* URL + fetch */}
+        <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-edge dark:bg-panel">
+          <label className="mb-2 block text-sm font-medium text-zinc-700 dark:text-zinc-300" htmlFor="dl-url">
+            Video URL or ID
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="dl-url"
+              className={inputClass}
+              placeholder="https://youtu.be/dQw4w9WgXcQ"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void fetchInfo(url)
+              }}
+              disabled={fetchingInfo || downloading}
+            />
+            <button
+              type="button"
+              className={primaryBtn}
+              onClick={() => void fetchInfo(url)}
+              disabled={fetchingInfo || downloading || url.trim() === ''}
+            >
+              <FileSearch className="h-4 w-4" />
+              {fetchingInfo ? 'Fetching…' : 'Fetch info'}
+            </button>
+          </div>
+
+          {/* In-app search */}
+          <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-edge">
+            <label className="mb-2 block text-sm font-medium text-zinc-700 dark:text-zinc-300" htmlFor="dl-search">
+              Or search YouTube (no API quota — search runs through yt-dlp)
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="dl-search"
+                className={inputClass}
+                placeholder="lofi hip hop radio"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void runSearch()
+                }}
+                disabled={searching || downloading}
+              />
+              <button
+                type="button"
+                className={ghostBtn}
+                onClick={() => void runSearch()}
+                disabled={searching || downloading || query.trim() === ''}
+              >
+                <Search className="h-4 w-4" />
+                {searching ? 'Searching…' : 'Search'}
+              </button>
+            </div>
+            {searchResults.length > 0 && (
+              <ul className="mt-3 divide-y divide-zinc-200 dark:divide-edge">
+                {searchResults.map((entry) => (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 py-2 text-left hover:bg-zinc-50 dark:hover:bg-white/5"
+                      onClick={() => void fetchInfo(entry.url)}
+                      disabled={fetchingInfo || downloading}
+                    >
+                      <Play className="h-4 w-4 shrink-0 text-violet-500" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                          {entry.title}
+                        </span>
+                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                          {entry.uploader ?? 'Unknown channel'} · {formatDuration(entry.durationSeconds)}
+                          {entry.viewCount !== null ? ` · ${formatCount(entry.viewCount)} views` : ''}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Video info + format picker */}
+        {info && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-edge dark:bg-panel">
+            <div className="flex gap-4">
+              {info.thumbnailUrl && (
+                <img
+                  src={info.thumbnailUrl}
+                  alt=""
+                  className="hidden h-20 w-36 shrink-0 rounded-lg object-cover sm:block"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold text-zinc-900 dark:text-zinc-50" title={info.title}>
+                  {info.title}
+                </p>
+                <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+                  {info.uploader ?? 'Unknown channel'} · {formatDuration(info.durationSeconds)}
+                  {info.viewCount !== null ? ` · ${formatCount(info.viewCount)} views` : ''}
+                </p>
+              </div>
+            </div>
+
+            {/* Video / Audio tabs */}
+            <div className="mt-4 flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-white/5">
+              {(['video', 'audio'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setMode(tab)}
+                  disabled={downloading}
+                  className={
+                    mode === tab
+                      ? 'flex-1 rounded-md bg-white px-3 py-1.5 text-sm font-medium text-zinc-900 shadow-sm dark:bg-panel2 dark:text-zinc-50'
+                      : 'flex-1 rounded-md px-3 py-1.5 text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }
+                >
+                  {tab === 'video' ? 'Video' : 'Audio'}
+                </button>
+              ))}
+            </div>
+
+            {/* Format picker */}
+            <div className="mt-3">
+              <label className="mb-2 block text-sm font-medium text-zinc-700 dark:text-zinc-300" htmlFor="dl-format">
+                Select format
+              </label>
+              {activeFormats.length === 0 ? (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  No {mode === 'video' ? 'video' : 'audio'} formats were found for this video.
+                </p>
+              ) : (
+                <select
+                  id="dl-format"
+                  className={`${selectClass} w-full`}
+                  value={selectedFormatId}
+                  onChange={(e) => {
+                    if (mode === 'video') setVideoFormatId(e.target.value)
+                    else setAudioFormatId(e.target.value)
+                  }}
+                  disabled={downloading}
+                >
+                  {activeFormats.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label} — {f.sizeLabel}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {selectedFormat && (
+                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  {mode === 'video'
+                    ? 'Video and audio are merged into one MP4 file with the bundled FFmpeg.'
+                    : 'Audio only — no video is downloaded.'}
+                </p>
+              )}
+            </div>
+
+            {/* Download / cancel */}
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={primaryBtn}
+                onClick={() => void startDownload()}
+                disabled={downloading || !selectedFormat}
+              >
+                <Download className="h-4 w-4" />
+                Download
+              </button>
+              {downloading && (
+                <button type="button" className={ghostBtn} onClick={() => void cancelDownload()}>
+                  <Square className="h-4 w-4" />
+                  Cancel
+                </button>
+              )}
+              {done && savedPath && (
+                <button type="button" className={ghostBtn} onClick={() => void reveal()}>
+                  <FolderOpen className="h-4 w-4" />
+                  Reveal file
+                </button>
+              )}
+            </div>
+
+            {/* More options */}
+            <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-edge">
+              <button
+                type="button"
+                className="text-sm font-medium text-violet-600 hover:text-violet-500 dark:text-violet-400"
+                onClick={() => setShowMore((v) => !v)}
+              >
+                {showMore ? 'Hide more options' : 'More options'}
+              </button>
+              {showMore && (
+                <div className="mt-3 space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400" htmlFor="dl-range-start">
+                        Time range — start (mm:ss)
+                      </label>
+                      <input
+                        id="dl-range-start"
+                        className={inputClass}
+                        placeholder="00:00"
+                        value={rangeStart}
+                        onChange={(e) => setRangeStart(e.target.value)}
+                        disabled={downloading}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400" htmlFor="dl-range-end">
+                        Time range — end (mm:ss)
+                      </label>
+                      <input
+                        id="dl-range-end"
+                        className={inputClass}
+                        placeholder={info.durationSeconds !== null ? formatDuration(info.durationSeconds) : 'mm:ss'}
+                        value={rangeEnd}
+                        onChange={(e) => setRangeEnd(e.target.value)}
+                        disabled={downloading}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={subtitles}
+                        onChange={(e) => setSubtitles(e.target.checked)}
+                        disabled={downloading}
+                        className="h-4 w-4 rounded border-zinc-300 accent-violet-600"
+                      />
+                      Subtitles
+                    </label>
+                    {subtitles && (
+                      <select
+                        className={selectClass}
+                        value={subtitleLang}
+                        onChange={(e) => setSubtitleLang(e.target.value)}
+                        disabled={downloading}
+                        aria-label="Subtitle language"
+                      >
+                        <option value="en">English</option>
+                        <option value="id">Indonesian</option>
+                        <option value="auto">Auto-generated</option>
+                      </select>
+                    )}
+                    <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300" htmlFor="dl-output-format">
+                      Output format
+                      <select
+                        id="dl-output-format"
+                        className={selectClass}
+                        value={outputFormat}
+                        onChange={(e) => setOutputFormat(e.target.value as DownloadOutputFormat)}
+                        disabled={downloading || mode === 'audio'}
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="mp4">MP4</option>
+                        <option value="webm">WebM</option>
+                        <option value="mkv">MKV</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400" htmlFor="dl-custom">
+                      Custom yt-dlp options
+                    </label>
+                    <input
+                      id="dl-custom"
+                      className={inputClass}
+                      placeholder="--sponsorblock-remove all"
+                      value={customOptions}
+                      onChange={(e) => setCustomOptions(e.target.value)}
+                      disabled={downloading}
+                    />
+                    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                      Passed straight to yt-dlp. Options that run code, read credentials, or change
+                      the output folder are blocked.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Progress / result */}
+        {progress && (
+          <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-edge dark:bg-panel">
+            <div className="flex items-center gap-2">
+              {done ? (
+                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              ) : failed ? (
+                <XCircle className="h-5 w-5 text-red-500" />
+              ) : cancelled ? (
+                <XCircle className="h-5 w-5 text-amber-500" />
+              ) : (
+                <Download className="h-5 w-5 animate-pulse text-violet-500" />
+              )}
+              <p className="text-sm font-medium text-zinc-900 dark:text-zinc-50">{progress.message}</p>
+              {(progress.status === 'downloading' || progress.status === 'merging') && (
+                <span className="ml-auto text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                  {progress.percent.toFixed(1)}%
+                </span>
+              )}
+            </div>
+            {(progress.status === 'downloading' || progress.status === 'merging') && (
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-violet-600 transition-all"
+                  style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+                />
+              </div>
+            )}
+            {progress.status === 'downloading' && (
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                {progress.speedLabel ? `${progress.speedLabel} · ` : ''}
+                {progress.etaLabel ? `ETA ${progress.etaLabel}` : ''}
+              </p>
+            )}
+            {done && progress.filePath && (
+              <p className="mt-2 break-all text-xs text-zinc-500 dark:text-zinc-400">
+                Saved to {progress.filePath}
+              </p>
+            )}
+            {failed && progress.error && (
+              <p className="mt-2 text-sm text-red-600 dark:text-red-400">{progress.error}</p>
+            )}
+          </div>
+        )}
+
+        <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+          Powered by the bundled yt-dlp 2026.11.23 + FFmpeg 9.1 + Node v22.23.5 — no
+          personal API key, no proxy quota. Single video only: a playlist link
+          downloads one video. Files save to your system Downloads folder.
+        </p>
+      </div>
+    </ModuleShell>
+  )
+}

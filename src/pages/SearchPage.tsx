@@ -6,6 +6,7 @@ import { ExportBar } from '../components/ExportBar'
 import { ModuleShell } from '../components/ModuleShell'
 import { VideoTable } from '../components/VideoTable'
 import { mw } from '../lib/mw'
+import { useAppStore } from '../lib/store'
 
 const ORDERS: { value: SearchParams['order']; label: string }[] = [
   { value: 'relevance', label: 'Relevance' },
@@ -53,6 +54,8 @@ const selectClass =
   'h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
 
 export function SearchPage() {
+  const setPage = useAppStore((s) => s.setPage)
+  const setLookupPrefill = useAppStore((s) => s.setLookupPrefill)
   const [keywords, setKeywords] = useState('')
   const [order, setOrder] = useState<SearchParams['order']>('relevance')
   const [safeSearch, setSafeSearch] = useState<SearchParams['safeSearch']>('moderate')
@@ -297,7 +300,13 @@ export function SearchPage() {
               </span>
             ) : null}
           </div>
-          <VideoTable videos={result.videoSummaries} />
+          <VideoTable
+            videos={result.videoSummaries}
+            onGetMetadata={(v) => {
+              setLookupPrefill({ target: 'video', input: `https://youtu.be/${v.id}` })
+              setPage('video')
+            }}
+          />
           <ExportBar
             payload={{
               label: `search-${keywords.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'query'}`,
