@@ -15,9 +15,19 @@ export function SettingsPage() {
 
   const [exportDir, setExportDir] = useState('')
   const [savedNote, setSavedNote] = useState<string | null>(null)
+  const [museBotToken, setMuseBotToken] = useState('')
+  const [museChatId, setMuseChatId] = useState('')
+  const [museWorkerUrl, setMuseWorkerUrl] = useState('')
+  const [museBellKey, setMuseBellKey] = useState('')
 
   useEffect(() => {
-    if (settings) setExportDir(settings.exportDir)
+    if (settings) {
+      setExportDir(settings.exportDir)
+      setMuseBotToken(settings.museTelegramBotToken ?? '')
+      setMuseChatId(settings.museTelegramChatId ?? '')
+      setMuseWorkerUrl(settings.museBellWorkerUrl ?? '')
+      setMuseBellKey(settings.museBellKey ?? '')
+    }
   }, [settings])
 
   const persist = async (patch: Parameters<Window['mw']['saveSettings']>[0]) => {
@@ -183,6 +193,85 @@ export function SettingsPage() {
             <RefreshCw className="h-4 w-4" />
             Check service now
           </button>
+        </section>
+
+        <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-edge dark:bg-panel">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Kirim ke Muse</h3>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            One click in the Video or Search page sends the loaded video&apos;s metadata to
+            your Muse: first it rings your Cloudflare Worker bell, then it sends the JSON
+            file to your Telegram bot. All four fields are required for the button to
+            work. The token and bell key are stored only on this machine
+            (settings.json) and are never written to exports or logs.
+          </p>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Create the bot with @BotFather, deploy the Worker (see worker/DEPLOY.md in
+            the repo), then paste the four values here.
+          </p>
+          <div className="mt-3 space-y-3">
+            <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Telegram bot token
+              <input
+                type="password"
+                value={museBotToken}
+                onChange={(e) => setMuseBotToken(e.target.value)}
+                placeholder="123456789:AA…"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 rounded-lg border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-edge dark:bg-panel2 dark:text-zinc-100"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Telegram chat ID
+              <input
+                value={museChatId}
+                onChange={(e) => setMuseChatId(e.target.value)}
+                placeholder="123456789"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 rounded-lg border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-edge dark:bg-panel2 dark:text-zinc-100"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Worker URL (bell)
+              <input
+                value={museWorkerUrl}
+                onChange={(e) => setMuseWorkerUrl(e.target.value)}
+                placeholder="https://hydra-bell.<you>.workers.dev"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 rounded-lg border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-edge dark:bg-panel2 dark:text-zinc-100"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Bell key (x-bell-key)
+              <input
+                type="password"
+                value={museBellKey}
+                onChange={(e) => setMuseBellKey(e.target.value)}
+                placeholder="Shared secret from the Worker"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 rounded-lg border border-zinc-300 bg-white px-3 font-mono text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-edge dark:bg-panel2 dark:text-zinc-100"
+              />
+            </label>
+            <div>
+              <button
+                type="button"
+                onClick={() =>
+                  void persist({
+                    museTelegramBotToken: museBotToken.trim(),
+                    museTelegramChatId: museChatId.trim(),
+                    museBellWorkerUrl: museWorkerUrl.trim(),
+                    museBellKey: museBellKey.trim(),
+                  })
+                }
+                className="h-10 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white transition-colors hover:bg-violet-500"
+              >
+                Save
+              </button>
+            </div>
+          </div>
         </section>
 
         <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-edge dark:bg-panel">

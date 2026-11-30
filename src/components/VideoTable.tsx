@@ -3,6 +3,7 @@ import { formatWib } from '../../shared/format'
 import type { VideoSummary } from '../../shared/mwApi'
 import { CopyButton } from './CopyButton'
 import { formatCount } from './Fields'
+import { MuseSendButton } from './MuseSendButton'
 
 function formatDate(iso: string | null): string {
   return formatWib(iso) ?? '—'
@@ -11,14 +12,17 @@ function formatDate(iso: string | null): string {
 /**
  * Results table shared by Bulk and Search (mirrors the original's Videos table).
  * When onGetMetadata is given (Search Explorer), each row gets a button that
- * jumps to the Video module with that video prefilled.
+ * jumps to the Video module with that video prefilled. When museSend is also
+ * given, each row additionally gets a "Kirim ke Muse" button (Phase 14).
  */
 export function VideoTable({
   videos,
   onGetMetadata,
+  museSend = false,
 }: {
   videos: VideoSummary[]
   onGetMetadata?: (video: VideoSummary) => void
+  museSend?: boolean
 }) {
   if (videos.length === 0) {
     return <p className="text-sm text-zinc-500 dark:text-zinc-400">No videos returned.</p>
@@ -106,15 +110,20 @@ export function VideoTable({
               </td>
               {onGetMetadata ? (
                 <td className="whitespace-nowrap px-3 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onGetMetadata(v)}
-                    title={`Get metadata for ${v.title ?? v.id}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-xs font-medium text-violet-700 transition-colors hover:bg-violet-500/20 dark:text-violet-300"
-                  >
-                    <FileSearch className="h-3.5 w-3.5" />
-                    Get metadata
-                  </button>
+                  <div className="flex flex-col items-start gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onGetMetadata(v)}
+                      title={`Get metadata for ${v.title ?? v.id}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-xs font-medium text-violet-700 transition-colors hover:bg-violet-500/20 dark:text-violet-300"
+                    >
+                      <FileSearch className="h-3.5 w-3.5" />
+                      Get metadata
+                    </button>
+                    {museSend ? (
+                      <MuseSendButton summary={v} source="search-page" compact />
+                    ) : null}
+                  </div>
                 </td>
               ) : null}
             </tr>

@@ -302,6 +302,7 @@ export function SearchPage() {
           </div>
           <VideoTable
             videos={result.videoSummaries}
+            museSend
             onGetMetadata={(v) => {
               setLookupPrefill({ target: 'video', input: `https://youtu.be/${v.id}` })
               setPage('video')

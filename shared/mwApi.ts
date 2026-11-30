@@ -17,9 +17,11 @@ import type {
   DnaSnapshotResult,
   DnaSnapshotVideo,
   DnaVideoLimit,
+  LocalizationEntry,
   SearchParams,
   SearchResult,
   SingleResult,
+  VideoSummary,
 } from '../electron/engine/types.js'
 import type { DnaFeatureProfile } from '../electron/engine/dna.js'
 import type {
@@ -124,6 +126,85 @@ export interface AppSettings {
   bulkConcurrency: number
   /** Read-only in the UI for now (Phase 1 decision: Option A, author's proxy). */
   proxyBaseUrl: string
+  /**
+   * "Kirim ke Muse" (Phase 14) — all optional, empty string = not configured.
+   * Stored locally in settings.json only; never written to exports, logs, or git.
+   * The renderer only reads them to decide whether the button is enabled —
+   * the token/key are sent by the main process, straight to Telegram / the
+   * Worker, and nowhere else.
+   */
+  /** Telegram bot token from @BotFather (password field in Settings). */
+  museTelegramBotToken?: string
+  /** Telegram chat id the bot sends the job file to. */
+  museTelegramChatId?: string
+  /** Cloudflare Worker "bell" base URL, e.g. https://hydra-bell.<you>.workers.dev */
+  museBellWorkerUrl?: string
+  /** Shared secret for the Worker's x-bell-key header (password field). */
+  museBellKey?: string
+}
+
+/** Where a "Kirim ke Muse" job was sent from. */
+export type MuseSendSource = 'video-page' | 'search-page'
+
+/** One thumbnail variant in the Muse job. Width/height are YouTube's fixed
+ * sizes for the variant (default 120x90, medium 320x180, high 480x360,
+ * standard 640x480, maxres 1280x720) — the engine returns URLs only. */
+export interface MuseJobThumbnail {
+  url: string
+  width: number
+  height: number
+}
+
+/**
+ * The video block of the Muse job. Counts stay strings — that is the form
+ * the engine (and YouTube's API) returns them in. Any field the engine did
+ * not return is omitted entirely, never null-filled.
+ */
+export interface MuseJobVideo {
+  videoId: string
+  url: string
+  title?: string
+  description?: string
+  tags?: string[]
+  categoryId?: string
+  category?: string
+  defaultLanguage?: string
+  defaultAudioLanguage?: string
+  publishedAt?: string
+  /** ISO 8601 duration as returned by the engine, e.g. "PT5M32S". */
+  duration?: string
+  durationSeconds?: number
+  viewCount?: string
+  likeCount?: string
+  commentCount?: string
+  thumbnails?: MuseJobThumbnail[]
+  channelId?: string
+  channelTitle?: string
+  localizations?: LocalizationEntry[]
+}
+
+/** Exact job JSON the app sends to the Muse bell + Telegram bot. */
+export interface MuseJob {
+  jobId: string
+  app: 'bringas-metadata'
+  appVersion: string
+  /** ISO timestamp of the send. */
+  createdAt: string
+  source: MuseSendSource
+  video: MuseJobVideo
+}
+
+/**
+ * Result of a "Kirim ke Muse" send. `ok` is true only when BOTH the Worker
+ * bell and Telegram accepted the job. Worker sent + Telegram failed is a
+ * partial success: the job still reaches Muse through the bell.
+ */
+export interface MuseSendResult {
+  ok: boolean
+  jobId: string
+  worker: 'sent' | 'failed'
+  telegram: 'sent' | 'failed' | 'skipped'
+  error?: string
 }
 
 export type ModuleId =
@@ -232,6 +313,13 @@ export interface MwApi {
   thumbnailDownload(videoId: string, variantKey: string): Promise<string>
   /** Download every variant. Returns saved paths and failed keys. */
   thumbnailDownloadAll(videoId: string): Promise<{ saved: string[]; failed: string[] }>
+  /**
+   * "Kirim ke Muse" (Phase 14): send the loaded video's metadata to Muse.
+   * Main builds the job JSON, rings the Cloudflare Worker bell first, then
+   * sends the JSON file to the Telegram bot. Returns ok only when both
+   * legs succeeded; Worker-sent + Telegram-failed is a partial success.
+   */
+  museSend(summary: VideoSummary, source: MuseSendSource): Promise<MuseSendResult>
 }
 
 declare global {

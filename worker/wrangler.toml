@@ -1,0 +1,16 @@
+# Cloudflare Worker "hydra-bell" — the Muse bell for BRINGAS METADATA (Phase 14).
+# No build step: `main` is plain JavaScript, `bell.mjs` is imported as a module.
+name = "hydra-bell"
+main = "worker.js"
+compatibility_date = "2026-11-30"
+
+# KV namespace that stores the jobs. Create it first:
+#   npx wrangler kv namespace create BELL_KV
+# then paste the returned id below (replace the placeholder).
+[[kv_namespaces]]
+binding = "BELL_KV"
+id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE"
+
+# BELL_KEY is a secret — NEVER put its value in this file.
+# Set it with:  npx wrangler secret put BELL_KEY
+# (or in the dashboard: Worker → Settings → Variables and Secrets → Add secret)

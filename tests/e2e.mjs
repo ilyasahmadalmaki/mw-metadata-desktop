@@ -91,6 +91,13 @@ await shot('/tmp/mw-p5-video.png')
 console.log('export:', await clickBtn('Export JSON / CSV / ZIP'))
 check('export reports a saved folder', await waitFor('Saved to', 15000))
 
+/* ---------- Kirim ke Muse (Phase 14): button present, disabled without settings ---------- */
+check(
+  'muse send button is disabled without settings',
+  (await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Kirim ke Muse')); return b ? b.disabled : 'missing' })()`)) === true,
+)
+check('muse send shows the settings hint', await has('Lengkapi pengaturan Telegram'))
+
 /* ---------- Bulk page: small job, then cancel a big one ---------- */
 console.log('nav bulk:', await clickBtn('Bulk Scraper'))
 await sleep(600)
@@ -120,6 +127,10 @@ check('search returns results', await waitFor('50 video(s) fetched', 60000))
 check(
   'search rows have a Get metadata button',
   (await evalJs(`[...document.querySelectorAll('button')].filter(b=>b.textContent.includes('Get metadata')).length`)) >= 1,
+)
+check(
+  'search rows have a Kirim ke Muse button',
+  (await evalJs(`[...document.querySelectorAll('button')].filter(b=>b.textContent.includes('Kirim ke Muse')).length`)) >= 1,
 )
 console.log('get metadata:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Get metadata')); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))
 check('get metadata opens the Video page', await waitFor('Video Scraper', 15000))
@@ -225,6 +236,11 @@ check('api explorer shows the quota cost', await has('quota unit'))
 /* ---------- Settings: theme toggle persists ---------- */
 console.log('nav settings:', await clickBtn('Settings'))
 await sleep(600)
+check('settings shows the Kirim ke Muse section', await has('Kirim ke Muse'))
+check(
+  'settings has password fields for the bot token and bell key',
+  (await evalJs(`[...document.querySelectorAll('input[type="password"]')].length`)) >= 2,
+)
 await evalJs(`document.documentElement.classList.contains('dark')`)
 const before = await evalJs(`document.documentElement.classList.contains('dark') ? 'dark' : 'light'`)
 console.log('theme toggle:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>(x.getAttribute('title')||'').startsWith('Switch to')); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`))

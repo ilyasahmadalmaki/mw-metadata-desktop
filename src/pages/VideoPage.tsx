@@ -8,6 +8,7 @@ import { ExportBar } from '../components/ExportBar'
 import { Field, StatCard, formatCount } from '../components/Fields'
 import { LocalizationsView } from '../components/Localizations'
 import { ModuleShell } from '../components/ModuleShell'
+import { MuseSendButton } from '../components/MuseSendButton'
 import { PartStatusList } from '../components/PartStatusList'
 import { RawJson } from '../components/RawJson'
 import { TagChip } from '../components/TagChip'
@@ -308,16 +309,19 @@ export function VideoPage() {
           ) : null}
 
           {result.item ? (
-            <ExportBar
-              payload={{
-                label: `video-${summary.id}`,
-                videos: [result.item],
-                channels: [],
-                playlists: [],
-                unavailable: [],
-                raw: { name: 'video.json', data: result.raw },
-              }}
-            />
+            <div className="flex flex-wrap items-start gap-x-3">
+              <ExportBar
+                payload={{
+                  label: `video-${summary.id}`,
+                  videos: [result.item],
+                  channels: [],
+                  playlists: [],
+                  unavailable: [],
+                  raw: { name: 'video.json', data: result.raw },
+                }}
+              />
+              <MuseSendButton summary={summary} source="video-page" />
+            </div>
           ) : null}
         </div>
       ) : null}

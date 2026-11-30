@@ -40,6 +40,7 @@ import {
 } from './engine/history.js'
 import { determineInput } from './engine/input.js'
 import { lookupSingle, runBulk, runSearch } from './engine/services.js'
+import { buildMuseJob, sendMuseJob } from './engine/museSend.js'
 import { compareDnaSnapshots, getDnaSnapshotProfile, takeDnaSnapshot } from './engine/snapshots.js'
 import { callApi } from './engine/youtubeApi.js'
 import type {
@@ -61,10 +62,13 @@ import type {
   ExportPayload,
   ExportResult,
   ImportResult,
+  MuseSendResult,
+  MuseSendSource,
   SearchParams,
   SearchResult,
   SingleResult,
   ThumbnailSetResult,
+  VideoSummary,
   WaybackCapture,
 } from '../shared/mwApi.js'
 import type { AppInfo, AppSettings, ServiceStatus } from '../shared/mwApi.js'
@@ -111,6 +115,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   exportDir: '',
   bulkConcurrency: 2,
   proxyBaseUrl: PROXY_BASE_URL,
+  museTelegramBotToken: '',
+  museTelegramChatId: '',
+  museBellWorkerUrl: '',
+  museBellKey: '',
 }
 
 function settingsPath(): string {
@@ -138,6 +146,20 @@ async function saveSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
   }
   if (typeof patch.bulkConcurrency === 'number' && Number.isFinite(patch.bulkConcurrency)) {
     next.bulkConcurrency = Math.min(5, Math.max(1, Math.round(patch.bulkConcurrency)))
+  }
+  // "Kirim ke Muse" (Phase 14): plain strings, trimmed. The token and bell
+  // key live only in settings.json on this machine — never in logs/exports.
+  if (typeof patch.museTelegramBotToken === 'string') {
+    next.museTelegramBotToken = patch.museTelegramBotToken.trim()
+  }
+  if (typeof patch.museTelegramChatId === 'string') {
+    next.museTelegramChatId = patch.museTelegramChatId.trim()
+  }
+  if (typeof patch.museBellWorkerUrl === 'string') {
+    next.museBellWorkerUrl = patch.museBellWorkerUrl.trim().replace(/\/+$/, '')
+  }
+  if (typeof patch.museBellKey === 'string') {
+    next.museBellKey = patch.museBellKey.trim()
   }
   // proxyBaseUrl is intentionally not user-editable in Phase 2 (Option A decision).
   next.proxyBaseUrl = PROXY_BASE_URL
@@ -561,6 +583,21 @@ export function registerIpc(win: BrowserWindow): void {
         }
       }
       return { saved, failed }
+    },
+  )
+
+  /* ---------------- "Kirim ke Muse" (Phase 14) ---------------- */
+  ipcMain.handle(
+    'mw:muse-send',
+    async (_event, summary: VideoSummary, source: MuseSendSource): Promise<MuseSendResult> => {
+      const settings = await loadSettings()
+      const job = buildMuseJob(summary, { appVersion: app.getVersion(), source })
+      return sendMuseJob(job, {
+        botToken: settings.museTelegramBotToken?.trim() ?? '',
+        chatId: settings.museTelegramChatId?.trim() ?? '',
+        workerUrl: settings.museBellWorkerUrl?.trim() ?? '',
+        bellKey: settings.museBellKey?.trim() ?? '',
+      })
     },
   )
 

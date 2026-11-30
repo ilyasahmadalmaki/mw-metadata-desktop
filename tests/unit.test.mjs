@@ -61,6 +61,12 @@ import {
   tokenizeOptions,
   validateCustomOptions,
 } from '../dist-electron/electron/engine/downloaderFormats.js'
+import {
+  buildMuseJob,
+  buildTelegramCaption,
+  sendMuseJob,
+} from '../dist-electron/electron/engine/museSend.js'
+import { handleBellRequest } from '../worker/bell.mjs'
 import { readFileSync } from 'node:fs'
 
 test('formatWib converts UTC timestamps to WIB (UTC+7)', () => {
@@ -860,4 +866,317 @@ test('downloader: formatBytes + progress line parsing', () => {
   assert.equal(parsed.etaLabel, '00:30')
   assert.equal(parseDownloadProgressLine('[download] Destination: /tmp/x.mp4'), null, 'non-progress line ignored')
   assert.equal(parseDownloadProgressLine('[Merger] Merging formats into "x.mp4"'), null, 'merger line ignored')
+})
+
+/* ---------------- "Kirim ke Muse" (Phase 14) ---------------- */
+
+const MUSE_SUMMARY_FULL = {
+  id: 'dQw4w9WgXcQ',
+  title: 'Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)',
+  channelId: 'UCuAXFkgsw1L7xaCfnd5JJOw',
+  channelTitle: 'Rick Astley',
+  publishedAt: '2009-10-25T06:57:20Z',
+  description: 'The official video for "Never Gonna Give You Up".',
+  durationIso: 'PT3M33S',
+  durationText: '3:33',
+  viewCount: '1700000000',
+  likeCount: '18000000',
+  commentCount: '2800000',
+  likesDisabled: false,
+  viewsDisabled: false,
+  commentsDisabled: false,
+  categoryId: '10',
+  categoryName: 'Music',
+  tags: ['Rick Astley', 'Never Gonna Give You Up'],
+  defaultLanguage: 'en',
+  defaultLanguageName: 'English',
+  defaultAudioLanguage: 'en',
+  defaultAudioLanguageName: 'English',
+  privacyStatus: 'public',
+  liveBroadcastContent: 'none',
+  thumbnails: {
+    default: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg',
+    medium: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+    high: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    standard: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg',
+    maxres: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+  },
+  localizations: [
+    { code: 'id', languageName: 'Indonesian / Indonesia', title: 'Judul ID', description: 'Deskripsi ID' },
+  ],
+}
+
+const MUSE_SUMMARY_BARE = {
+  id: 'aaaaaaaaaaa',
+  title: null,
+  channelId: null,
+  channelTitle: null,
+  publishedAt: null,
+  description: null,
+  durationIso: null,
+  durationText: null,
+  viewCount: null,
+  likeCount: null,
+  commentCount: null,
+  likesDisabled: true,
+  viewsDisabled: true,
+  commentsDisabled: true,
+  categoryId: null,
+  categoryName: null,
+  tags: [],
+  defaultLanguage: null,
+  defaultLanguageName: null,
+  defaultAudioLanguage: null,
+  defaultAudioLanguageName: null,
+  privacyStatus: null,
+  liveBroadcastContent: null,
+  thumbnails: {},
+  localizations: [],
+}
+
+const MUSE_NOW = new Date('2026-11-30T15:04:05.000Z')
+const MUSE_SETTINGS = {
+  botToken: 'FAKE-BOT-TOKEN-FOR-TESTS',
+  chatId: '123456789',
+  workerUrl: 'https://hydra-bell.test.workers.dev',
+  bellKey: 'FAKE-BELL-KEY-FOR-TESTS',
+}
+
+test('museSend: buildMuseJob maps a full summary to the exact job contract', () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW })
+  assert.equal(job.jobId, 'muse-dQw4w9WgXcQ-20261130150405', 'jobId format muse-<id>-<yyyymmddHHMMSS>')
+  assert.equal(job.app, 'bringas-metadata', 'app')
+  assert.equal(job.appVersion, '0.14.0', 'appVersion')
+  assert.equal(job.createdAt, '2026-11-30T15:04:05.000Z', 'createdAt ISO')
+  assert.equal(job.source, 'video-page', 'source')
+  assert.equal(job.video.videoId, 'dQw4w9WgXcQ', 'videoId')
+  assert.equal(job.video.url, 'https://youtu.be/dQw4w9WgXcQ', 'url')
+  assert.equal(job.video.title, MUSE_SUMMARY_FULL.title, 'title kept')
+  assert.equal(job.video.description, MUSE_SUMMARY_FULL.description, 'description kept')
+  assert.deepEqual(job.video.tags, ['Rick Astley', 'Never Gonna Give You Up'], 'tags kept')
+  assert.equal(job.video.categoryId, '10', 'categoryId')
+  assert.equal(job.video.category, 'Music', 'category name')
+  assert.equal(job.video.defaultLanguage, 'en', 'defaultLanguage')
+  assert.equal(job.video.defaultAudioLanguage, 'en', 'defaultAudioLanguage')
+  assert.equal(job.video.publishedAt, '2009-10-25T06:57:20Z', 'publishedAt')
+  assert.equal(job.video.duration, 'PT3M33S', 'duration ISO kept')
+  assert.equal(job.video.durationSeconds, 213, 'durationSeconds parsed')
+  assert.equal(job.video.viewCount, '1700000000', 'viewCount stays a string (engine form)')
+  assert.equal(job.video.likeCount, '18000000', 'likeCount')
+  assert.equal(job.video.commentCount, '2800000', 'commentCount')
+  assert.equal(job.video.channelId, 'UCuAXFkgsw1L7xaCfnd5JJOw', 'channelId')
+  assert.equal(job.video.channelTitle, 'Rick Astley', 'channelTitle')
+  assert.equal(job.video.thumbnails.length, 5, 'all 5 thumbnail variants')
+  assert.equal(job.video.thumbnails[0].url, MUSE_SUMMARY_FULL.thumbnails.maxres, 'maxres first')
+  assert.deepEqual(
+    job.video.thumbnails.map((t) => [t.width, t.height]),
+    [[1280, 720], [640, 480], [480, 360], [320, 180], [120, 90]],
+    'fixed YouTube sizes per variant',
+  )
+  assert.equal(job.video.localizations.length, 1, 'localizations carried')
+  assert.equal(job.video.localizations[0].code, 'id', 'localization code')
+})
+
+test('museSend: buildMuseJob omits fields the engine did not return', () => {
+  const job = buildMuseJob(MUSE_SUMMARY_BARE, { appVersion: '0.14.0', source: 'search-page', now: MUSE_NOW })
+  assert.equal(job.jobId, 'muse-aaaaaaaaaaa-20261130150405', 'jobId')
+  assert.equal(job.source, 'search-page', 'source')
+  assert.deepEqual(Object.keys(job.video).sort(), ['url', 'videoId'], 'only videoId + url survive')
+  for (const missing of ['title', 'description', 'tags', 'categoryId', 'category', 'defaultLanguage', 'defaultAudioLanguage', 'publishedAt', 'duration', 'durationSeconds', 'viewCount', 'likeCount', 'commentCount', 'thumbnails', 'channelId', 'channelTitle', 'localizations']) {
+    assert.ok(!(missing in job.video), `${missing} is omitted, not null-filled`)
+  }
+})
+
+test('museSend: Telegram caption keeps title + URL + jobId and caps at 1024 chars', () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW })
+  const caption = buildTelegramCaption(job)
+  assert.ok(caption.includes(job.video.title), 'title in caption')
+  assert.ok(caption.includes('https://youtu.be/dQw4w9WgXcQ'), 'URL in caption')
+  assert.ok(caption.includes(job.jobId), 'jobId in caption')
+  assert.ok(caption.length <= 1024, 'short caption under the cap')
+  const longJob = buildMuseJob(
+    { ...MUSE_SUMMARY_FULL, title: 'x'.repeat(3000) },
+    { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW },
+  )
+  assert.equal(buildTelegramCaption(longJob).length, 1024, 'long caption truncated to exactly 1024')
+})
+
+function mockFetchFor({ worker, telegram }) {
+  const calls = []
+  const fetchFn = async (url, init) => {
+    calls.push({ url, init })
+    if (String(url).includes('/ring')) {
+      if (worker instanceof Error) throw worker
+      return worker
+    }
+    if (String(url).includes('api.telegram.org')) {
+      if (telegram instanceof Error) throw telegram
+      return telegram
+    }
+    throw new Error(`unexpected URL ${url}`)
+  }
+  return { fetchFn, calls }
+}
+
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+test('museSend: sendMuseJob rings the bell first, then Telegram (mock fetch)', async () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW })
+  const { fetchFn, calls } = mockFetchFor({
+    worker: jsonResponse({ ok: true, jobId: job.jobId }),
+    telegram: jsonResponse({ ok: true, result: { message_id: 1 } }),
+  })
+  const result = await sendMuseJob(job, MUSE_SETTINGS, fetchFn)
+  assert.deepEqual(result, { ok: true, jobId: job.jobId, worker: 'sent', telegram: 'sent' })
+  assert.equal(calls.length, 2, 'exactly two calls')
+  // Worker leg.
+  assert.ok(calls[0].url === 'https://hydra-bell.test.workers.dev/ring', 'worker URL is <url>/ring')
+  assert.equal(calls[0].init.method, 'POST', 'worker POST')
+  assert.equal(calls[0].init.headers['x-bell-key'], 'FAKE-BELL-KEY-FOR-TESTS', 'bell key header (test fake)')
+  assert.deepEqual(JSON.parse(calls[0].init.body), job, 'worker body is the job JSON')
+  // Telegram leg.
+  assert.ok(
+    calls[1].url === 'https://api.telegram.org/botFAKE-BOT-TOKEN-FOR-TESTS/sendDocument',
+    'telegram URL carries the (fake) bot token',
+  )
+  const form = calls[1].init.body
+  assert.equal(form.get('chat_id'), '123456789', 'chat_id field')
+  const doc = form.get('document')
+  assert.equal(doc.name, 'metadata-dQw4w9WgXcQ.json', 'document filename')
+  assert.deepEqual(JSON.parse(await doc.text()), job, 'document content is the job JSON')
+  const caption = form.get('caption')
+  assert.ok(caption.length <= 1024, 'caption under the cap')
+  assert.ok(caption.includes(job.jobId), 'caption carries the jobId')
+})
+
+test('museSend: sendMuseJob aborts before Telegram when the bell fails', async () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW })
+  // Network error on the ring.
+  const failing = mockFetchFor({ worker: new Error('boom'), telegram: jsonResponse({ ok: true }) })
+  const r1 = await sendMuseJob(job, MUSE_SETTINGS, failing.fetchFn)
+  assert.deepEqual(r1, {
+    ok: false,
+    jobId: job.jobId,
+    worker: 'failed',
+    telegram: 'skipped',
+    error: 'Could not ring the Muse bell (Worker). Check the Worker URL and bell key in Settings — nothing was sent to Telegram.',
+  })
+  assert.equal(failing.calls.length, 1, 'Telegram never called after a network failure')
+  // HTTP 401 on the ring.
+  const denied = mockFetchFor({
+    worker: jsonResponse({ ok: false, reason: 'unauthorized' }, 401),
+    telegram: jsonResponse({ ok: true }),
+  })
+  const r2 = await sendMuseJob(job, MUSE_SETTINGS, denied.fetchFn)
+  assert.equal(r2.worker, 'failed', 'worker failed on 401')
+  assert.equal(r2.telegram, 'skipped', 'telegram skipped on 401')
+  assert.equal(denied.calls.length, 1, 'Telegram never called after a 401')
+})
+
+test('museSend: Telegram failure after a successful ring is a partial success', async () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.14.0', source: 'video-page', now: MUSE_NOW })
+  const { fetchFn, calls } = mockFetchFor({
+    worker: jsonResponse({ ok: true, jobId: job.jobId }),
+    telegram: jsonResponse({ ok: false, description: 'Bad Request: chat not found' }, 400),
+  })
+  const result = await sendMuseJob(job, MUSE_SETTINGS, fetchFn)
+  assert.equal(result.ok, false, 'not a full success')
+  assert.equal(result.worker, 'sent', 'bell still rang')
+  assert.equal(result.telegram, 'failed', 'telegram failed')
+  assert.ok(result.error.includes('Worker bell'), 'error says the job is still queued via the bell')
+  assert.ok(!result.error.includes('FAKE-BOT-TOKEN-FOR-TESTS'), 'error never leaks the token')
+  assert.equal(calls.length, 2, 'both legs were attempted')
+})
+
+/* ---------------- Worker bell (Phase 14) ---------------- */
+
+function fakeKv() {
+  const store = new Map()
+  return {
+    store,
+    get: async (key) => (store.has(key) ? store.get(key) : null),
+    put: async (key, value) => {
+      store.set(key, value)
+    },
+  }
+}
+
+function bellRequest(method, path, { headers = {}, body = null } = {}) {
+  return new Request(`https://hydra-bell.test.workers.dev${path}`, { method, headers, body })
+}
+
+const BELL_ENV = { BELL_KEY: 'FAKE-BELL-KEY-FOR-TESTS' }
+const BELL_JOB = {
+  jobId: 'muse-dQw4w9WgXcQ-20261130150405',
+  app: 'bringas-metadata',
+  appVersion: '0.14.0',
+  createdAt: '2026-11-30T15:04:05.000Z',
+  source: 'video-page',
+  video: { videoId: 'dQw4w9WgXcQ', url: 'https://youtu.be/dQw4w9WgXcQ', title: 'Rick Astley', channelTitle: 'Rick Astley' },
+}
+
+test('bell: GET /latest on an empty store reports empty', async () => {
+  const res = await handleBellRequest(bellRequest('GET', '/latest'), BELL_ENV, fakeKv())
+  assert.equal(res.status, 200, 'status')
+  assert.deepEqual(await res.json(), { ok: false, reason: 'empty' })
+})
+
+test('bell: POST /ring requires the bell key', async () => {
+  const kv = fakeKv()
+  const noKey = await handleBellRequest(
+    bellRequest('POST', '/ring', { headers: { 'content-type': 'application/json' }, body: JSON.stringify(BELL_JOB) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(noKey.status, 401, 'missing key -> 401')
+  assert.deepEqual(await noKey.json(), { ok: false, reason: 'unauthorized' })
+  const wrongKey = await handleBellRequest(
+    bellRequest('POST', '/ring', { headers: { 'content-type': 'application/json', 'x-bell-key': 'wrong' }, body: JSON.stringify(BELL_JOB) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(wrongKey.status, 401, 'wrong key -> 401')
+  assert.equal(kv.store.size, 0, 'nothing stored on auth failure')
+})
+
+test('bell: POST /ring validates the job, then GET /latest and GET /job serve it', async () => {
+  const kv = fakeKv()
+  const headers = { 'content-type': 'application/json', 'x-bell-key': 'FAKE-BELL-KEY-FOR-TESTS' }
+  const noJobId = await handleBellRequest(
+    bellRequest('POST', '/ring', { headers, body: JSON.stringify({ app: 'bringas-metadata' }) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(noJobId.status, 400, 'missing jobId -> 400')
+  assert.deepEqual(await noJobId.json(), { ok: false, reason: 'missing_jobId' })
+  const badJson = await handleBellRequest(
+    bellRequest('POST', '/ring', { headers, body: '{not json' }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(badJson.status, 400, 'invalid JSON -> 400')
+  const rung = await handleBellRequest(
+    bellRequest('POST', '/ring', { headers, body: JSON.stringify(BELL_JOB) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(rung.status, 200, 'ring ok')
+  assert.deepEqual(await rung.json(), { ok: true, jobId: BELL_JOB.jobId })
+  const latest = await handleBellRequest(bellRequest('GET', '/latest'), BELL_ENV, kv)
+  assert.deepEqual(await latest.json(), {
+    jobId: BELL_JOB.jobId,
+    videoId: 'dQw4w9WgXcQ',
+    title: 'Rick Astley',
+    channelTitle: 'Rick Astley',
+    createdAt: '2026-11-30T15:04:05.000Z',
+  })
+  const fetched = await handleBellRequest(bellRequest('GET', `/job/${BELL_JOB.jobId}`), BELL_ENV, kv)
+  assert.equal(fetched.status, 200, 'job fetch ok')
+  assert.deepEqual(await fetched.json(), BELL_JOB, 'stored job round-trips')
+  const missing = await handleBellRequest(bellRequest('GET', '/job/muse-nope-20261130000000'), BELL_ENV, kv)
+  assert.equal(missing.status, 404, 'unknown job -> 404')
+  assert.deepEqual(await missing.json(), { ok: false, reason: 'not_found' })
+  const unknown = await handleBellRequest(bellRequest('GET', '/nope'), BELL_ENV, kv)
+  assert.equal(unknown.status, 404, 'unknown route -> 404')
 })

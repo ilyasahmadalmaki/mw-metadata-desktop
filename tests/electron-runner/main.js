@@ -869,6 +869,148 @@ app.whenReady().then(async () => {
     await history.deleteDnaSnapshot(idB)
   })
 
+  /* ---------------- "Kirim ke Muse" (Phase 14) ---------------- */
+  const museSend = await import(`file://${path.join(DIST, 'museSend.js')}`)
+
+  await test('museSend buildMuseJob maps a summary to the exact job contract', () => {
+    const job = museSend.buildMuseJob(
+      {
+        id: 'dQw4w9WgXcQ',
+        title: 'Rick Astley - Never Gonna Give You Up',
+        channelId: 'UCuAXFkgsw1L7xaCfnd5JJOw',
+        channelTitle: 'Rick Astley',
+        publishedAt: '2009-10-25T06:57:20Z',
+        description: 'Official video.',
+        durationIso: 'PT3M33S',
+        durationText: '3:33',
+        viewCount: '1700000000',
+        likeCount: '18000000',
+        commentCount: '2800000',
+        likesDisabled: false,
+        viewsDisabled: false,
+        commentsDisabled: false,
+        categoryId: '10',
+        categoryName: 'Music',
+        tags: ['Rick Astley'],
+        defaultLanguage: 'en',
+        defaultLanguageName: 'English',
+        defaultAudioLanguage: 'en',
+        defaultAudioLanguageName: 'English',
+        privacyStatus: 'public',
+        liveBroadcastContent: 'none',
+        thumbnails: { maxres: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg' },
+        localizations: [],
+      },
+      { appVersion: '0.14.0', source: 'video-page', now: new Date('2026-11-30T15:04:05.000Z') },
+    )
+    eq(job.jobId, 'muse-dQw4w9WgXcQ-20261130150405', 'jobId')
+    eq(job.app, 'bringas-metadata', 'app')
+    eq(job.video.durationSeconds, 213, 'durationSeconds')
+    eq(job.video.thumbnails[0].width, 1280, 'maxres width')
+    eq(job.video.thumbnails[0].height, 720, 'maxres height')
+    ok(!('localizations' in job.video), 'empty localizations omitted')
+  })
+
+  await test('museSend sendMuseJob rings the bell then Telegram (mock fetch)', async () => {
+    const job = museSend.buildMuseJob(
+      {
+        id: 'dQw4w9WgXcQ',
+        title: 'T',
+        channelId: null,
+        channelTitle: null,
+        publishedAt: null,
+        description: null,
+        durationIso: null,
+        durationText: null,
+        viewCount: null,
+        likeCount: null,
+        commentCount: null,
+        likesDisabled: true,
+        viewsDisabled: true,
+        commentsDisabled: true,
+        categoryId: null,
+        categoryName: null,
+        tags: [],
+        defaultLanguage: null,
+        defaultLanguageName: null,
+        defaultAudioLanguage: null,
+        defaultAudioLanguageName: null,
+        privacyStatus: null,
+        liveBroadcastContent: null,
+        thumbnails: {},
+        localizations: [],
+      },
+      { appVersion: '0.14.0', source: 'search-page', now: new Date('2026-11-30T15:04:05.000Z') },
+    )
+    const calls = []
+    const mockFetch = async (url, init) => {
+      calls.push({ url, init })
+      if (String(url).includes('/ring')) {
+        return new Response(JSON.stringify({ ok: true, jobId: job.jobId }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 })
+    }
+    const result = await museSend.sendMuseJob(
+      job,
+      { botToken: 'FAKE', chatId: '1', workerUrl: 'https://bell.test', bellKey: 'FAKE-KEY' },
+      mockFetch,
+    )
+    eq(result.ok, true, 'ok')
+    eq(result.worker, 'sent', 'worker sent')
+    eq(result.telegram, 'sent', 'telegram sent')
+    eq(calls.length, 2, 'two calls, bell first')
+    ok(calls[0].url.endsWith('/ring'), 'first call is the bell')
+    const doc = calls[1].init.body.get('document')
+    eq(doc.name, 'metadata-dQw4w9WgXcQ.json', 'telegram filename')
+  })
+
+  await test('museSend sendMuseJob aborts before Telegram when the bell fails', async () => {
+    const job = museSend.buildMuseJob(
+      {
+        id: 'dQw4w9WgXcQ',
+        title: 'T',
+        channelId: null,
+        channelTitle: null,
+        publishedAt: null,
+        description: null,
+        durationIso: null,
+        durationText: null,
+        viewCount: null,
+        likeCount: null,
+        commentCount: null,
+        likesDisabled: true,
+        viewsDisabled: true,
+        commentsDisabled: true,
+        categoryId: null,
+        categoryName: null,
+        tags: [],
+        defaultLanguage: null,
+        defaultLanguageName: null,
+        defaultAudioLanguage: null,
+        defaultAudioLanguageName: null,
+        privacyStatus: null,
+        liveBroadcastContent: null,
+        thumbnails: {},
+        localizations: [],
+      },
+      { appVersion: '0.14.0', source: 'video-page', now: new Date('2026-11-30T15:04:05.000Z') },
+    )
+    const calls = []
+    const mockFetch = async (url, init) => {
+      calls.push({ url, init })
+      throw new Error('bell down')
+    }
+    const result = await museSend.sendMuseJob(
+      job,
+      { botToken: 'FAKE', chatId: '1', workerUrl: 'https://bell.test', bellKey: 'FAKE-KEY' },
+      mockFetch,
+    )
+    eq(result.ok, false, 'not ok')
+    eq(result.worker, 'failed', 'worker failed')
+    eq(result.telegram, 'skipped', 'telegram skipped')
+    eq(calls.length, 1, 'Telegram never called')
+  })
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} passed`)
   if (failed.length > 0) {

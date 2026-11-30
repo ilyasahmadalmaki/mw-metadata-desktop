@@ -34,12 +34,15 @@ import type {
   HistoryEntry,
   HistoryStats,
   ImportResult,
+  MuseSendResult,
+  MuseSendSource,
   MwApi,
   SearchParams,
   SearchResult,
   ServiceStatus,
   SingleResult,
   ThumbnailSetResult,
+  VideoSummary,
   WaybackCapture,
 } from '../shared/mwApi.js'
 
@@ -108,6 +111,8 @@ const api: MwApi = {
       saved: string[]
       failed: string[]
     }>,
+  museSend: (summary: VideoSummary, source: MuseSendSource) =>
+    ipcRenderer.invoke('mw:muse-send', summary, source) as Promise<MuseSendResult>,
   dnaTakeSnapshot: (jobId: string, channelInput: string, videoLimit: DnaVideoLimit) =>
     ipcRenderer.invoke(
       'mw:dna-take-snapshot',
