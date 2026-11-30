@@ -11,7 +11,8 @@ Requirements: [Node.js 20+](https://nodejs.org/) (includes npm).
 ```powershell
 # 1. Download this repo (Code → Download ZIP) and extract it
 # 2. In PowerShell, inside the folder:
-npm install
+npm install-scripts approve esbuild electron-winstaller   # npm 11+ blocks install scripts by default
+npm ci
 node scripts/fetch-binaries.mjs   # downloads yt-dlp, ffmpeg, Node (~221 MB)
 npm run build
 npm run dist:win-portable         # portable .exe in release/
