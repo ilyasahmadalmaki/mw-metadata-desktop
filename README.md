@@ -44,6 +44,58 @@ Pengaturan bel + bot ada di **Settings → Kirim ke Muse** (bot token,
 chat ID, Worker URL, bell key). Rahasia itu cuma tersimpan di PC lo,
 tidak pernah dikirim ke mana pun kecuali ke Worker/bot lo sendiri.
 
+## Teman mau pakai juga? (Kirim ke Muse dengan Muse sendiri)
+
+Aplikasi ini bisa dipakai siapa saja — semua fitur metadata, DNA
+Tracker, dan Downloader jalan tanpa akun Muse. Yang butuh akun Muse
+cuma fitur **Kirim ke Muse**, dan itu pun bukan koneksi langsung:
+aplikasi dan Muse tidak pernah ngobrol langsung. Yang ada adalah
+"kotak surat" di internet (Cloudflare Worker): aplikasi menaruh
+metadata video di sana, lalu hook di Muse mengecek kotak surat itu
+tiap 10 detik. Ada surat baru → Muse ambil, bikin blueprint, taruh
+jawabannya balik di kotak surat yang sama → aplikasi menampilkan
+di tab Hasil Muse.
+
+Buat teman yang mau pakai dengan Muse dia sendiri:
+
+1. **Install aplikasi** seperti biasa (lihat Install di bawah).
+   Semua fitur jalan langsung, tanpa API key.
+2. **Deploy Worker bel sendiri** di akun Cloudflare dia (free tier
+   cukup): pakai file di folder `worker/` — deploy single-file
+   `worker-single.js` (sudah termasuk route `/result` buat tulis-balik),
+   buat KV namespace `BELL_KV`, tambah secret `BELL_KEY`. Detail
+   langkah ada di `worker/DEPLOY.md`.
+3. **Bikin bot Telegram sendiri** lewat @BotFather, catat token +
+   chat ID dia.
+4. **Isi 4 setting** di aplikasi (Settings → Kirim ke Muse): bot token,
+   chat ID, URL Worker dia, bell key dia.
+5. **Pasang hook di Muse dia**: file-file ada di folder `muse-hook/`
+   repo ini — `kirim-ke-muse-bell.sh` (script hook),
+   `kirim-ke-muse-hook-setup.md` (protokol kerja Muse pas kebangun),
+   `kirim-ke-muse-blueprint-template.md` (format blueprint).
+   - Ganti `BELL_URL` di script dengan URL Worker dia (satu baris itu
+     doang — kalau lupa, hook dia malah ngecek bel orang lain).
+   - Kasih 3 file itu ke Muse dia dan minta pasang hook-nya.
+     Muse dia yang simpan script, daftarin hook, dry-run, terus
+     **enable** (hook baru default-nya nonaktif).
+6. **Tes**: klik Kirim ke Muse di aplikasi → maksimal ~10 detik
+   blueprint muncul di chat dia + di tab Hasil Muse.
+
+Aturan penting:
+
+- **Satu bel = satu Muse.** Dua Muse pakai satu bel yang sama bisa
+  jalan, tapi dua-duanya kebangun dan bikin blueprint buat job yang
+  sama, terus balapan nulis hasil — yang nulis terakhir yang menang,
+  dan di aplikasi cuma muncul satu blueprint. Kalau memang mau berbagi
+  satu bel, Muse yang kedua cukup baca + sampaikan di chat, jangan
+  tulis balik ke `/result`.
+- **Jangan bagi bell key atau bot token.** URL bel boleh dibagi ke
+  Muse yang bersangkutan — endpoint bacanya memang publik, isinya
+  cuma metadata YouTube yang sudah publik. Yang dijaga adalah kunci
+  tulisnya (bell key buat bikin job, resultToken per job buat nulis hasil).
+- Hook cuma baca endpoint publik (`/latest`, `/job/:id`) — tidak
+  pernah pegang rahasia.
+
 ## Install (Windows)
 
 Butuh: [Node.js 20+](https://nodejs.org/) (sudah termasuk npm).
