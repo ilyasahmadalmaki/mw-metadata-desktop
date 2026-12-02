@@ -10,6 +10,10 @@
  *   2. `splitBlueprintSections` + `extractSectionCopy` power the
  *      per-section copy buttons: names, description, title formulas,
  *      tags — each copied on its own, without the rest of the blueprint.
+ *   3. Phase 17: `extractChannelNameOptions` (the lock checklist's
+ *      name picker) and `extractThumbnailBrief` (the Thumbnail section
+ *      of a recipe, carried forward so the next thumbnail stays
+ *      different from the earlier ones).
  *
  * The renderer imports this from MuseResultsPage; the unit tests from
  * the compiled dist-electron/shared/blueprint.js.
@@ -152,6 +156,43 @@ export function extractSectionCopy(
     }
     if (tags.length === 0) return null
     return { label: 'Salin tag', text: tags.join('\n') }
+  }
+  return null
+}
+
+/**
+ * The channel-name options of a blueprint (Phase 17, lock checklist):
+ * the `**NAME**` entries of the numbered list in the "Nama channel"
+ * section, in order. Empty when the blueprint has no such section
+ * (older / bare blueprints) — the UI then falls back to a free-text
+ * name field.
+ */
+export function extractChannelNameOptions(md: string): string[] {
+  for (const section of splitBlueprintSections(md)) {
+    if (!section.title.toLowerCase().includes('nama channel')) continue
+    const names: string[] = []
+    for (const line of section.body.split('\n')) {
+      const m = line.match(/^\s*\d+[.)]\s+\*\*([^*]+)\*\*/)
+      if (m) names.push(m[1].trim())
+    }
+    return names
+  }
+  return []
+}
+
+/**
+ * The Thumbnail section of a recipe (Phase 17): the section whose
+ * heading mentions "thumbnail", body trimmed. Null when there is none
+ * — old continuations (pre-Phase 17) have no thumbnail section, and
+ * their brief is simply unknown, never guessed. The app carries the
+ * returned briefs of earlier recipes in the next recipe's job so Muse
+ * can keep each new thumbnail different.
+ */
+export function extractThumbnailBrief(md: string): string | null {
+  for (const section of splitBlueprintSections(md)) {
+    if (!section.title.toLowerCase().includes('thumbnail')) continue
+    const text = section.body.trim()
+    return text === '' ? null : text
   }
   return null
 }

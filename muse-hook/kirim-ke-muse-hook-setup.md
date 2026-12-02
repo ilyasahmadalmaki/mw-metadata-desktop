@@ -69,11 +69,23 @@ Aturan-aturan:
   (`GET /result/{parentJobId}`, 404 = belum ada), terapin
   `job.revisionNote`, tulis blueprint revisi di bawah jobId
   **revisi itu sendiri**. Aplikasi menimpa tampilan induk.
-- **Lanjutan** (`job.kind === "continuation"`): ambil job induk +
+- **Resep video** (`job.kind === "continuation"`): ambil job induk +
   blueprint TERKUNCI-nya (`GET /result/{parentJobId}`, 404 = tidak
-  ada — sampaikan dan berhenti), terapin `job.continuationNote`,
-  tulis di bawah jobId **lanjutan itu sendiri**. Cakupan HANYA
-  blueprint induk — blueprint lain tidak pernah jadi konteks.
+  ada — sampaikan dan berhenti), terapin `job.continuationNote`
+  (tema video opsional; kosong = resep standar), tulis di bawah
+  jobId **lanjutan itu sendiri** (format di template § "Resep
+  Video": Judul, Deskripsi video, Tag, Kategori, Thumbnail).
+  Cakupan HANYA blueprint induk — blueprint lain tidak pernah jadi
+  konteks. Pakai `job.lockedName` sebagai nama channel di mana-mana,
+  jangan placeholder "[Nama Channel]".
+- **Thumbnail harus beda tiap video.** Sebelum nulis bagian
+  Thumbnail resep: lihat thumbnail sumber dari URL maxres di
+  `job.video.thumbnails`, lalu cek `job.previousThumbnails` (brief
+  resep-resep sebelumnya). DNA niche tetap, tapi ubah objek, outfit,
+  palet warna, dan komposisi (minimal tiga dari empat) dibanding
+  sumber DAN tiap video sebelumnya. Buat juga gambar thumbnail-nya
+  di chat (1280×720, ikut brief persis) dan lampirkan — user
+  download dari chat; aplikasi menyimpan teks resep + brief-nya.
 - **Tanpa sitasi inline, selamanya.** Blueprint tidak boleh berisi
   "— dari `video.xxx`" / "(dari `video.xxx`)". Aplikasi membuang
   fragmen itu di tampilan sebagai jaring pengaman, tapi generasi

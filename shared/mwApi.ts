@@ -190,6 +190,15 @@ export interface MuseJobVideo {
   localizations?: LocalizationEntry[]
 }
 
+/** One earlier video's thumbnail brief, carried in a recipe job so Muse
+ * can keep the next thumbnail different (Phase 17). `videoNo` is the
+ * recipe number (first recipe = video 1); `brief` is the Thumbnail
+ * section of that recipe's result, verbatim. */
+export interface MusePreviousThumbnail {
+  videoNo: number
+  brief: string
+}
+
 /** Exact job JSON the app sends to the Muse bell + Telegram bot. */
 export interface MuseJob {
   jobId: string
@@ -208,6 +217,15 @@ export interface MuseJob {
    * only for a locked blueprint. Same shape as a revision note, separate
    * field so the hook can tell the two apart. */
   continuationNote?: string
+  /** 'continuation' jobs (Phase 17): the channel name the user locked in
+   * (chosen in the lock checklist). Recipes use it everywhere — no
+   * "[Nama Channel]" placeholders. Omitted when the parent has none. */
+  lockedName?: string
+  /** 'continuation' jobs (Phase 17): thumbnail briefs of the earlier
+   * recipes in this thread, oldest first. Muse must make the next
+   * thumbnail different from every one of these (and from the source
+   * video's thumbnail). Omitted when there are no earlier recipes. */
+  previousThumbnails?: MusePreviousThumbnail[]
   video: MuseJobVideo
 }
 
@@ -248,6 +266,12 @@ export interface MuseSentJob {
   error: string | null
   /** Phase 16: true once the user locks this thread's blueprint. */
   locked: boolean
+  /** Phase 17: the channel name picked in the lock checklist (null until
+   * the thread is locked with a name). Recipes use it everywhere. */
+  lockedName: string | null
+  /** Phase 17: true once the user ticked "setting YT Studio sudah
+   * diterapkan" in the lock checklist. */
+  settingsConfirmed: boolean
   createdAt: string
   updatedAt: string
 }
@@ -407,20 +431,32 @@ export interface MwApi {
    */
   museDeleteJob(jobId: string): Promise<boolean>
   /**
-   * "Kirim ke Muse" lock (Phase 16): mark an original job's blueprint
-   * final (locked) or reopen it. Only original jobs ('job') can be
-   * locked. Returns false when the job is not an original job.
+   * "Kirim ke Muse" lock (Phase 16, checklist in Phase 17): mark an
+   * original job's blueprint final (locked) or reopen it. Only original
+   * jobs ('job') can be locked. Locking requires the checklist: a
+   * non-empty `lockedName` (the channel name the user picked) AND
+   * `settingsConfirmed` true — otherwise it returns false. Unlocking
+   * clears both. Returns false when the job is not an original job.
    */
-  museSetLocked(jobId: string, locked: boolean): Promise<boolean>
+  museSetLocked(
+    jobId: string,
+    locked: boolean,
+    lockedName?: string | null,
+    settingsConfirmed?: boolean,
+  ): Promise<boolean>
   /**
-   * "Kirim ke Muse" continuation (Phase 16): ask Muse for the NEXT
-   * video's material (titles, description, tags) from a LOCKED
-   * blueprint. Main rings a new job (kind 'continuation', pointing at
-   * the parent) through the same bell + Telegram path; Muse reads ONLY
-   * the parent job + its locked blueprint from the bell — other
-   * blueprints are never in scope — and writes the continuation back
-   * under the continuation's own jobId. The results page lists it
-   * under its parent.
+   * "Kirim ke Muse" recipe (Phase 17, was "continuation" in Phase 16):
+   * ask Muse for the NEXT video's full recipe (titles, description,
+   * tags, category, thumbnail brief) from a LOCKED blueprint. Main
+   * rings a new job (kind 'continuation', pointing at the parent)
+   * through the same bell + Telegram path; the job carries the locked
+   * channel name plus the thumbnail briefs of the earlier recipes, so
+   * Muse keeps the next thumbnail different from the source video's
+   * and from every earlier video's. Muse reads ONLY the parent job +
+   * its locked blueprint from the bell — other blueprints are never in
+   * scope — and writes the recipe back under the continuation's own
+   * jobId. The results page lists it under its parent as video N.
+   * `note` is the optional video theme (empty = standard recipe).
    */
   museSendContinuation(parentJobId: string, note: string): Promise<MuseSendResult>
 }

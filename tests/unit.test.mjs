@@ -74,7 +74,9 @@ import { handleBellRequest } from '../worker/bell.mjs'
 import { renderMarkdown } from '../dist-electron/shared/markdown.js'
 import {
   cleanBlueprintText,
+  extractChannelNameOptions,
   extractSectionCopy,
+  extractThumbnailBrief,
   splitBlueprintSections,
 } from '../dist-electron/shared/blueprint.js'
 import { readFileSync } from 'node:fs'
@@ -1537,6 +1539,54 @@ test('blueprint: extractSectionCopy pulls names, description, titles, tags', () 
   assert.equal(extractSectionCopy('1. Sumber', byTitle('Sumber').body), null, 'source section has no copy button')
 })
 
+test('blueprint: extractChannelNameOptions pulls the 3 names for the lock checklist', () => {
+  const sections = splitBlueprintSections(cleanBlueprintText(BLUEPRINT_FIXTURE))
+  const byTitle = (frag) => sections.find((s) => s.title.includes(frag))
+  assert.deepEqual(
+    extractChannelNameOptions(cleanBlueprintText(BLUEPRINT_FIXTURE)),
+    ['NEON DRIFT CLUB', 'MIDNIGHT PHONK GARAGE', 'ASPHALT PHONK'],
+    'TOKYO blueprint names, in order',
+  )
+  assert.deepEqual(
+    extractChannelNameOptions(
+      '## 2. Nama channel (3 opsi)\n\n1. **BASSLINE MIDNIGHT** ⭐ (rekomendasi) — bass + night drive.\n2. **SUBWOOFER DRIVE** — car audio.\n3. **NIGHT PULSE BASS** — malam + energi.',
+    ),
+    ['BASSLINE MIDNIGHT', 'SUBWOOFER DRIVE', 'NIGHT PULSE BASS'],
+    'BASSLINE names, star marker ignored',
+  )
+  assert.deepEqual(
+    extractChannelNameOptions('## 1. Sumber\n\n- Video: x\n'),
+    [],
+    'no name section → empty, UI falls back to free text',
+  )
+  assert.deepEqual(extractChannelNameOptions(''), [], 'empty input → empty')
+})
+
+test('blueprint: extractThumbnailBrief pulls the Thumbnail section, null when absent', () => {
+  const recipe = [
+    '## Judul (3 opsi)',
+    '',
+    '1. **A** — x',
+    '',
+    '## Thumbnail',
+    '',
+    'Black sports car on a rainy neon highway, cyan + magenta, low angle.',
+    'Bedanya dari sumber: mobil hitam, bukan putih; hujan, bukan kering.',
+    'Bedanya dari video ke-1: jalan tol, bukan garasi.',
+  ].join('\n')
+  assert.equal(
+    extractThumbnailBrief(recipe),
+    'Black sports car on a rainy neon highway, cyan + magenta, low angle.\nBedanya dari sumber: mobil hitam, bukan putih; hujan, bukan kering.\nBedanya dari video ke-1: jalan tol, bukan garasi.',
+    'brief is the whole Thumbnail body',
+  )
+  assert.equal(
+    extractThumbnailBrief('## Judul (3 opsi)\n\n1. **A** — x\n'),
+    null,
+    'no Thumbnail section → null, never guessed',
+  )
+  assert.equal(extractThumbnailBrief(''), null, 'empty input → null')
+})
+
 test('renderMarkdown renders a blockquote as a quote box, never a literal ">"', () => {
   const html = renderMarkdown('> Night drives, neon streets.\n>\n> New mixes every week.')
   assert.ok(html.includes('<blockquote>'), 'blockquote tag')
@@ -1568,6 +1618,43 @@ test('museSend: buildMuseContinuationJob points at its locked parent with a note
   assert.equal(cont.video.videoId, 'JYC12XHujyc', 'videoId')
   assert.ok(!('tags' in cont.video), 'continuation video block carries no full payload')
   assert.ok(!('revisionNote' in cont), 'continuation carries no revisionNote')
+})
+
+test('museSend: buildMuseContinuationJob carries lockedName + previous thumbnails (Phase 17)', () => {
+  const parent = {
+    jobId: 'muse-ntfZ-_VuyA0-20261202114049',
+    videoId: 'ntfZ-_VuyA0',
+    title: 'BASS BOOSTED EDM 2026',
+    channelTitle: 'BASS DRIVE',
+  }
+  const recipe = buildMuseContinuationJob(parent, 'genre trap', {
+    appVersion: '0.17.0',
+    now: MUSE_NOW,
+    resultToken: 'recipe-token',
+    lockedName: 'BASSLINE MIDNIGHT',
+    previousThumbnails: [
+      { videoNo: 1, brief: 'White sports car in a garage, red neon, front angle.' },
+    ],
+  })
+  assert.equal(recipe.kind, 'continuation', 'kind continuation')
+  assert.equal(recipe.lockedName, 'BASSLINE MIDNIGHT', 'locked name travels in the job')
+  assert.deepEqual(
+    recipe.previousThumbnails,
+    [{ videoNo: 1, brief: 'White sports car in a garage, red neon, front angle.' }],
+    'earlier thumbnail briefs travel in the job',
+  )
+  assert.equal(recipe.continuationNote, 'genre trap', 'theme note kept')
+  // A standard recipe (empty note, no earlier thumbnails) omits the
+  // optional fields entirely — same omit-empty contract as buildMuseJob.
+  const standard = buildMuseContinuationJob(parent, '   ', {
+    appVersion: '0.17.0',
+    now: MUSE_NOW,
+    resultToken: 'recipe-token-2',
+  })
+  assert.ok(!('continuationNote' in standard), 'empty note omitted')
+  assert.ok(!('lockedName' in standard), 'no locked name → omitted')
+  assert.ok(!('previousThumbnails' in standard), 'no earlier thumbnails → omitted')
+  assert.ok('previousThumbnails' in recipe, 'non-empty list kept')
 })
 
 test('downloader: isCancelledClose — the flag decides, signals are the fallback', () => {

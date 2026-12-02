@@ -172,6 +172,9 @@ async function getDb(): Promise<Database> {
         -- no result yet, then the bell's status once Muse writes one.
         -- 'locked' (Phase 16): the user marked this thread's blueprint
         -- final — revisions close, continuations open.
+        -- 'locked_name' + 'settings_confirmed' (Phase 17): the channel
+        -- name picked in the lock checklist and the tick that the YT
+        -- Studio settings were applied. Recipes use the locked name.
         CREATE TABLE IF NOT EXISTS muse_jobs (
           job_id TEXT PRIMARY KEY,
           video_id TEXT NOT NULL,
@@ -185,6 +188,8 @@ async function getDb(): Promise<Database> {
           blueprint TEXT,
           error TEXT,
           locked INTEGER NOT NULL DEFAULT 0,
+          locked_name TEXT,
+          settings_confirmed INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
@@ -199,6 +204,18 @@ async function getDb(): Promise<Database> {
       const hasLocked = rowsOf(cols).some((r) => String(r.name) === 'locked')
       if (!hasLocked) {
         db.run('ALTER TABLE muse_jobs ADD COLUMN locked INTEGER NOT NULL DEFAULT 0')
+      }
+      // Phase 17 migration: `locked_name` + `settings_confirmed` on
+      // muse_jobs. Same pattern — fresh DBs get them from CREATE TABLE.
+      const hasLockedName = rowsOf(cols).some((r) => String(r.name) === 'locked_name')
+      if (!hasLockedName) {
+        db.run('ALTER TABLE muse_jobs ADD COLUMN locked_name TEXT')
+      }
+      const hasSettingsConfirmed = rowsOf(cols).some(
+        (r) => String(r.name) === 'settings_confirmed',
+      )
+      if (!hasSettingsConfirmed) {
+        db.run('ALTER TABLE muse_jobs ADD COLUMN settings_confirmed INTEGER NOT NULL DEFAULT 0')
       }
       await persist(db)
       return db
@@ -769,6 +786,11 @@ function rowToMuseJob(row: Record<string, unknown>): MuseSentJob {
     blueprint: row.blueprint === null ? null : String(row.blueprint),
     error: row.error === null ? null : String(row.error),
     locked: row.locked === 1 || row.locked === '1' || row.locked === true,
+    lockedName: row.locked_name === null || row.locked_name === undefined ? null : String(row.locked_name),
+    settingsConfirmed:
+      row.settings_confirmed === 1 ||
+      row.settings_confirmed === '1' ||
+      row.settings_confirmed === true,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   }
@@ -784,8 +806,9 @@ export async function recordMuseJob(job: MuseSentJob): Promise<void> {
   db.run(
     `INSERT OR REPLACE INTO muse_jobs
       (job_id, video_id, title, channel_title, source, kind, parent_job_id,
-       revision_note, status, blueprint, error, locked, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       revision_note, status, blueprint, error, locked, locked_name,
+       settings_confirmed, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.jobId,
       job.videoId,
@@ -799,6 +822,8 @@ export async function recordMuseJob(job: MuseSentJob): Promise<void> {
       job.blueprint,
       job.error,
       job.locked ? 1 : 0,
+      job.lockedName ?? null,
+      job.settingsConfirmed ? 1 : 0,
       job.createdAt,
       job.updatedAt,
     ],
@@ -823,19 +848,33 @@ export async function deleteMuseJobThread(jobId: string): Promise<boolean> {
 }
 
 /**
- * Lock / unlock an original job's blueprint (Phase 16). Returns false
- * when the id is not an original job ('job') — follow-ups cannot be
- * locked on their own.
+ * Lock / unlock an original job's blueprint (Phase 16, checklist in
+ * Phase 17). Returns false when the id is not an original job ('job') —
+ * follow-ups cannot be locked on their own — and when a lock is
+ * attempted without the checklist: a non-empty `lockedName` AND
+ * `settingsConfirmed` are both required. Unlocking clears both, so a
+ * re-lock runs the checklist again from scratch.
  */
-export async function setMuseJobLocked(jobId: string, locked: boolean): Promise<boolean> {
+export async function setMuseJobLocked(
+  jobId: string,
+  locked: boolean,
+  lockedName?: string | null,
+  settingsConfirmed?: boolean,
+): Promise<boolean> {
   const db = await getDb()
   const res = db.exec("SELECT kind FROM muse_jobs WHERE job_id = ? AND kind = 'job'", [jobId])
   if (rowsOf(res).length === 0) return false
-  db.run('UPDATE muse_jobs SET locked = ?, updated_at = ? WHERE job_id = ?', [
-    locked ? 1 : 0,
-    new Date().toISOString(),
-    jobId,
-  ])
+  if (locked && (!lockedName?.trim() || !settingsConfirmed)) return false
+  db.run(
+    'UPDATE muse_jobs SET locked = ?, locked_name = ?, settings_confirmed = ?, updated_at = ? WHERE job_id = ?',
+    [
+      locked ? 1 : 0,
+      locked ? lockedName!.trim() : null,
+      locked && settingsConfirmed ? 1 : 0,
+      new Date().toISOString(),
+      jobId,
+    ],
+  )
   await persist(db)
   return true
 }

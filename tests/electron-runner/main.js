@@ -433,8 +433,8 @@ app.whenReady().then(async () => {
     eq((await history.getMuseJob(revision.jobId)).blueprint, '# Revised', 'working update keeps the blueprint')
   })
 
-  /* ---------------- "Kirim ke Muse" Phase 16: lock, continuation, delete ---------------- */
-  await test('muse jobs Phase 16: lock, continuation, thread delete', async () => {
+  /* ---------------- "Kirim ke Muse" Phase 17: lock checklist, unlock clears, thread delete ---------------- */
+  await test('muse jobs Phase 17: lock checklist, unlock clears, thread delete', async () => {
     const now = new Date().toISOString()
     const parent = {
       jobId: 'muse-xyz-20261202160000',
@@ -449,15 +449,43 @@ app.whenReady().then(async () => {
       blueprint: '# B',
       error: null,
       locked: false,
+      lockedName: null,
+      settingsConfirmed: false,
       createdAt: now,
       updatedAt: now,
     }
     await history.recordMuseJob(parent)
     eq((await history.getMuseJob(parent.jobId)).locked, false, 'unlocked by default')
-    eq(await history.setMuseJobLocked(parent.jobId, true), true, 'lock succeeds')
-    eq((await history.getMuseJob(parent.jobId)).locked, true, 'locked stored')
+    // Phase 17: the checklist is mandatory — a bare lock no longer works.
+    eq(await history.setMuseJobLocked(parent.jobId, true), false, 'lock without a name fails')
+    eq((await history.getMuseJob(parent.jobId)).locked, false, 'still unlocked after a failed lock')
+    eq(
+      await history.setMuseJobLocked(parent.jobId, true, 'BASSLINE MIDNIGHT', false),
+      false,
+      'lock without the settings tick fails',
+    )
+    eq(
+      await history.setMuseJobLocked(parent.jobId, true, 'BASSLINE MIDNIGHT', true),
+      true,
+      'lock with name + settings tick succeeds',
+    )
+    const locked = await history.getMuseJob(parent.jobId)
+    eq(locked.locked, true, 'locked stored')
+    eq(locked.lockedName, 'BASSLINE MIDNIGHT', 'locked name stored')
+    eq(locked.settingsConfirmed, true, 'settings tick stored')
+    // Unlocking clears both, so a re-lock runs the checklist again.
     eq(await history.setMuseJobLocked(parent.jobId, false), true, 'unlock succeeds')
-    eq((await history.getMuseJob(parent.jobId)).locked, false, 'unlocked stored')
+    const unlocked = await history.getMuseJob(parent.jobId)
+    eq(unlocked.locked, false, 'unlocked stored')
+    eq(unlocked.lockedName, null, 'unlock clears the name')
+    eq(unlocked.settingsConfirmed, false, 'unlock clears the tick')
+    // Re-locking with a different name stores the new one.
+    eq(
+      await history.setMuseJobLocked(parent.jobId, true, 'VELVET MIDNIGHT HOUSE', true),
+      true,
+      're-lock with a new name succeeds',
+    )
+    eq((await history.getMuseJob(parent.jobId)).lockedName, 'VELVET MIDNIGHT HOUSE', 'new name stored')
     // Follow-ups cannot be locked on their own.
     const cont = {
       ...parent,
@@ -467,11 +495,18 @@ app.whenReady().then(async () => {
       revisionNote: 'video ke-2',
       status: 'pending',
       blueprint: null,
+      locked: false,
+      lockedName: null,
+      settingsConfirmed: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
     await history.recordMuseJob(cont)
-    eq(await history.setMuseJobLocked(cont.jobId, true), false, 'a follow-up cannot be locked')
+    eq(
+      await history.setMuseJobLocked(cont.jobId, true, 'BASSLINE MIDNIGHT', true),
+      false,
+      'a follow-up cannot be locked',
+    )
     // Deleting one follow-up leaves the parent thread intact.
     eq(await history.deleteMuseJobThread(cont.jobId), true, 'continuation deleted')
     ok(await history.getMuseJob(parent.jobId), 'parent survives a follow-up delete')

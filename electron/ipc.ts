@@ -81,6 +81,7 @@ import type {
   WaybackCapture,
 } from '../shared/mwApi.js'
 import type { AppInfo, AppSettings, ServiceStatus } from '../shared/mwApi.js'
+import { extractThumbnailBrief } from '../shared/blueprint.js'
 
 /** Running bulk jobs by id, so the renderer can cancel them. */
 const bulkJobs = new Map<string, AbortController>()
@@ -630,6 +631,8 @@ export function registerIpc(win: BrowserWindow): void {
           blueprint: null,
           error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
           locked: false,
+          lockedName: null,
+          settingsConfirmed: false,
           createdAt: now,
           updatedAt: now,
         })
@@ -705,6 +708,8 @@ export function registerIpc(win: BrowserWindow): void {
           blueprint: null,
           error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
           locked: false,
+          lockedName: null,
+          settingsConfirmed: false,
           createdAt: now,
           updatedAt: now,
         })
@@ -721,8 +726,22 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(
     'mw:muse-set-locked',
-    async (_event, jobId: string, locked: boolean): Promise<boolean> => {
-      return setMuseJobLocked(jobId, locked)
+    async (
+      _event,
+      jobId: string,
+      locked: boolean,
+      lockedName?: string | null,
+      settingsConfirmed?: boolean,
+    ): Promise<boolean> => {
+      // Phase 17: locking runs the checklist — a name AND the Studio
+      // settings tick are both required. Throw (rather than return
+      // false) so the renderer can show the exact reason.
+      if (locked && (!lockedName?.trim() || !settingsConfirmed)) {
+        throw new Error(
+          'Pilih nama channel dan konfirmasi setting YT Studio dulu sebelum mengunci.',
+        )
+      }
+      return setMuseJobLocked(jobId, locked, lockedName, settingsConfirmed)
     },
   )
 
@@ -748,11 +767,38 @@ export function registerIpc(win: BrowserWindow): void {
           error: 'Lock the blueprint first — continuations only run on a locked blueprint.',
         }
       }
+      // Phase 17: threads locked before v0.17.0 have no locked name —
+      // recipes need one. One-time fix: unlock, run the checklist,
+      // lock again.
+      if (!parent.lockedName) {
+        return {
+          ok: false,
+          jobId: '',
+          worker: 'failed',
+          telegram: 'skipped',
+          error:
+            'Blueprint ini dikunci sebelum ada ceklis nama — buka kunci, pilih nama channel + konfirmasi setting, lalu kunci lagi.',
+        }
+      }
       const settings = await loadSettings()
       const now = new Date().toISOString()
+      // Phase 17: earlier recipes' thumbnail briefs travel in the job
+      // so Muse keeps the next thumbnail different. Recipes are
+      // numbered from 1 in created order; a recipe without a Thumbnail
+      // section (pre-Phase 17) simply has no brief to carry.
+      const previousThumbnails = (await listMuseJobs())
+        .filter((j) => j.kind === 'continuation' && j.parentJobId === parent.jobId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((j, i) => ({
+          videoNo: i + 1,
+          brief: j.blueprint ? extractThumbnailBrief(j.blueprint) : null,
+        }))
+        .filter((t): t is { videoNo: number; brief: string } => t.brief !== null)
       const job = buildMuseContinuationJob(parent, note.trim(), {
         appVersion: app.getVersion(),
         resultToken: randomUUID(),
+        lockedName: parent.lockedName,
+        previousThumbnails,
       })
       const result = await sendMuseJob(job, {
         botToken: settings.museTelegramBotToken?.trim() ?? '',
@@ -774,6 +820,8 @@ export function registerIpc(win: BrowserWindow): void {
           blueprint: null,
           error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
           locked: false,
+          lockedName: null,
+          settingsConfirmed: false,
           createdAt: now,
           updatedAt: now,
         })

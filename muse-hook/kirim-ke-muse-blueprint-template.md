@@ -62,30 +62,72 @@ blueprint means "not in the source metadata", never a guess.
 8. **Langkah pertama (checklist)** — create channel → apply settings →
    upload pilot with the template → measure after 48h. Max 6 items.
 
-## Continuations (job.kind === "continuation")
+## Resep Video (Phase 17, job.kind === "continuation")
 
-A continuation is NOT a new blueprint — it is the NEXT video's
-material for an already-locked blueprint. Scope is everything:
+A continuation is NOT a new blueprint — it is the NEXT video's full
+recipe for an already-locked blueprint. The user asks for recipes one
+video at a time (video 1, video 2, …) and uploads them in order.
+Scope is everything:
 
 - Context is ONLY the parent job (`GET /job/{parentJobId}`) + its
   locked blueprint (`GET /result/{parentJobId}`) + the user's
-  `continuationNote`. NEVER pull in other blueprints, other channels,
-  or memory of other jobs — each blueprint's continuations stay in
-  that blueprint's lane. If the parent blueprint is missing, say so
-  and stop; do not improvise from the video alone.
+  `continuationNote` (optional video theme — empty means a standard
+  recipe) + `job.lockedName` + `job.previousThumbnails` (thumbnail
+  briefs of the earlier recipes in this thread, oldest first). NEVER
+  pull in other blueprints, other channels, or memory of other jobs —
+  each blueprint's recipes stay in that blueprint's lane. If the
+  parent blueprint is missing, say so and stop; do not improvise
+  from the video alone.
+- Use `lockedName` as THE channel name everywhere in the recipe —
+  video description, copyright line, hashtags. NEVER write a
+  "[Nama Channel]" placeholder: the name was already chosen and
+  locked by the user.
 - Output format (markdown, written back under the CONTINUATION job's
-  own jobId — never under the parent's):
-  1. **Judul (3 opsi)** — following the locked blueprint's title
+  own jobId — never under the parent's). Headings must be exactly
+  these, so the app can copy each section separately:
+  1. **## Judul (3 opsi)** — following the locked blueprint's title
      formula, one line why each fits; mark the recommended one.
-  2. **Deskripsi video** — as a Markdown blockquote (`> ` per line),
-     following the locked blueprint's description template.
-  3. **Tag** — one comma-separated line, following the locked
+  2. **## Deskripsi video** — as a Markdown blockquote (`> ` per
+     line, `>` alone for blank lines), following the locked
+     blueprint's description template, with the locked name filled
+     in — no placeholders.
+  3. **## Tag** — one comma-separated line, following the locked
      blueprint's tags/keywords.
-  4. **Catatan thumbnail** — one line, only what the locked blueprint
-     already says about the format.
+  4. **## Kategori** — one line: the YouTube category for this
+     video (from the locked blueprint, usually Music).
+  5. **## Thumbnail** — the thumbnail brief for THIS video, then
+     two explicit lines proving it is different:
+     - `Bedanya dari sumber: …` — how it differs from the source
+       video's thumbnail.
+     - `Bedanya dari video ke-N: …` — one line per earlier recipe
+       (in `previousThumbnails` order), how it differs from that
+       video's thumbnail. Omit when there are no earlier recipes.
+- Thumbnail rules — the thumbnail is what keeps this channel safe
+  from reused / repetitive-content flags, so this is the strictest
+  part. Before writing the brief:
+  - LOOK at the source video's thumbnail: fetch the maxres URL from
+    `job.video.thumbnails` (1280×720) and inspect the actual image —
+    subject, outfit, colours, composition, text. Never guess it
+    from the title alone.
+  - Keep the niche DNA (genre, mood, setting family from the locked
+    blueprint) — the thumbnail must still read as the same channel.
+  - But the thumbnail MUST differ from the source video's thumbnail
+    AND from every earlier recipe's thumbnail (`previousThumbnails`):
+    different OBJECT (car model, instrument, place), different
+    OUTFIT (what people wear, if anyone is pictured), different
+    COLOUR palette / accent colour, different COMPOSITION (angle,
+    framing, where the subject sits). Change at least three of the
+    four. Never reuse an earlier recipe's subject, palette, or
+    layout — a new video gets a visibly new thumbnail.
+  - Write the brief as a concrete image prompt (subject + setting +
+    lighting + colours + text on the thumbnail, if any), not a vague
+    "make it different".
 - Same honesty rules as above, same no-citation rule. Deliver in chat
-  briefly (recommended title + where the full material landed in the
-  app), never the whole continuation text twice.
+  briefly (recommended title + where the full recipe landed in the
+  app), never the whole recipe text twice. ALSO generate the actual
+  thumbnail image in chat (1280×720, following the brief exactly)
+  and attach it — the user downloads it from the chat; the app keeps
+  the recipe text + the brief.
 
 ## Delivery
 

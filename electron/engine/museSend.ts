@@ -28,6 +28,7 @@ import type {
   MuseJob,
   MuseJobResult,
   MuseJobThumbnail,
+  MusePreviousThumbnail,
   MuseSendResult,
   MuseSendSource,
 } from '../../shared/mwApi.js'
@@ -165,24 +166,36 @@ export function buildMuseRevisionJob(
 const RESULT_TIMEOUT_MS = 8000
 
 /**
- * Build a continuation job (Phase 16): a follow-up for the NEXT video,
- * sent only for a LOCKED blueprint. Same minimal video block as a
- * revision; the note is the user's request (e.g. "buatin judul +
- * deskripsi + tag buat video ke-2"). Muse reads ONLY the parent job +
- * its locked blueprint from the bell — other blueprints are never in
- * scope — and writes the continuation back under this job's own jobId.
+ * Build a continuation job (Phase 16, recipe in Phase 17): a follow-up
+ * for the NEXT video, sent only for a LOCKED blueprint. Same minimal
+ * video block as a revision. Phase 17: the job also carries the locked
+ * channel name (`lockedName`, so recipes use it everywhere instead of a
+ * "[Nama Channel]" placeholder) and the thumbnail briefs of the
+ * earlier recipes in this thread (`previousThumbnails`, so Muse keeps
+ * the next thumbnail different from the source video's and from every
+ * earlier video's). The note is the optional video theme — omitted
+ * entirely when empty (standard recipe). Muse reads ONLY the parent job
+ * + its locked blueprint from the bell — other blueprints are never in
+ * scope — and writes the recipe back under this job's own jobId.
  * The app lists it under its parent.
  */
 export function buildMuseContinuationJob(
   parent: { jobId: string; videoId: string; title: string | null; channelTitle: string | null },
   note: string,
-  options: { appVersion: string; now?: Date; resultToken?: string },
+  options: {
+    appVersion: string
+    now?: Date
+    resultToken?: string
+    lockedName?: string
+    previousThumbnails?: MusePreviousThumbnail[]
+  },
 ): MuseJob {
   const now = options.now ?? new Date()
   const stamp = now
     .toISOString()
     .replace(/[-:T.Z]/g, '')
     .slice(0, 14) // yyyymmddHHMMSS (UTC)
+  const trimmedNote = note.trim()
   return {
     jobId: `muse-${parent.videoId}-${stamp}`,
     app: 'bringas-metadata',
@@ -192,7 +205,11 @@ export function buildMuseContinuationJob(
     resultToken: options.resultToken ?? randomUUID(),
     kind: 'continuation',
     parentJobId: parent.jobId,
-    continuationNote: note,
+    ...(trimmedNote ? { continuationNote: trimmedNote } : {}),
+    ...(options.lockedName?.trim() ? { lockedName: options.lockedName.trim() } : {}),
+    ...(options.previousThumbnails && options.previousThumbnails.length > 0
+      ? { previousThumbnails: options.previousThumbnails }
+      : {}),
     video: {
       videoId: parent.videoId,
       url: `https://youtu.be/${parent.videoId}`,
