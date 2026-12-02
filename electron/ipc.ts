@@ -9,6 +9,7 @@
  * goes through the preload bridge (see preload.ts).
  */
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { waybackForVideo } from './engine/archive.js'
@@ -34,13 +35,18 @@ import {
   getDnaReport,
   getDnaSnapshot,
   getDnaSnapshotVideos,
+  getMuseJob,
   listDnaEvents,
   listDnaReports,
   listDnaSnapshots,
+  listMuseJobs,
+  listPendingMuseJobs,
+  recordMuseJob,
+  updateMuseJobResult,
 } from './engine/history.js'
 import { determineInput } from './engine/input.js'
 import { lookupSingle, runBulk, runSearch } from './engine/services.js'
-import { buildMuseJob, sendMuseJob } from './engine/museSend.js'
+import { buildMuseJob, buildMuseRevisionJob, fetchMuseResult, sendMuseJob } from './engine/museSend.js'
 import { compareDnaSnapshots, getDnaSnapshotProfile, takeDnaSnapshot } from './engine/snapshots.js'
 import { callApi } from './engine/youtubeApi.js'
 import type {
@@ -64,6 +70,7 @@ import type {
   ImportResult,
   MuseSendResult,
   MuseSendSource,
+  MuseSentJob,
   SearchParams,
   SearchResult,
   SingleResult,
@@ -586,18 +593,121 @@ export function registerIpc(win: BrowserWindow): void {
     },
   )
 
-  /* ---------------- "Kirim ke Muse" (Phase 14) ---------------- */
+  /* ---------------- "Kirim ke Muse" (Phase 14 + 15) ---------------- */
   ipcMain.handle(
     'mw:muse-send',
     async (_event, summary: VideoSummary, source: MuseSendSource): Promise<MuseSendResult> => {
       const settings = await loadSettings()
-      const job = buildMuseJob(summary, { appVersion: app.getVersion(), source })
-      return sendMuseJob(job, {
+      const now = new Date().toISOString()
+      const job = buildMuseJob(summary, {
+        appVersion: app.getVersion(),
+        source,
+        resultToken: randomUUID(),
+      })
+      const result = await sendMuseJob(job, {
         botToken: settings.museTelegramBotToken?.trim() ?? '',
         chatId: settings.museTelegramChatId?.trim() ?? '',
         workerUrl: settings.museBellWorkerUrl?.trim() ?? '',
         bellKey: settings.museBellKey?.trim() ?? '',
       })
+      // Phase 15: record the send locally so the Hasil Muse tab can follow
+      // it. The bell ringing is what matters — a Telegram failure still
+      // leaves the job pending (Muse reads it from the bell). A bell
+      // failure records as failed: no result will ever come for it.
+      try {
+        await recordMuseJob({
+          jobId: job.jobId,
+          videoId: summary.id,
+          title: summary.title ?? null,
+          channelTitle: summary.channelTitle ?? null,
+          source,
+          kind: 'job',
+          parentJobId: null,
+          revisionNote: null,
+          status: result.worker === 'sent' ? 'pending' : 'failed',
+          blueprint: null,
+          error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
+          createdAt: now,
+          updatedAt: now,
+        })
+      } catch {
+        // The local record must never break the send's own result.
+      }
+      return result
+    },
+  )
+
+  ipcMain.handle('mw:muse-list-jobs', async (): Promise<MuseSentJob[]> => {
+    return listMuseJobs()
+  })
+
+  ipcMain.handle('mw:muse-poll-results', async (): Promise<MuseSentJob[]> => {
+    const settings = await loadSettings()
+    const workerUrl = settings.museBellWorkerUrl?.trim() ?? ''
+    if (!workerUrl) return listMuseJobs()
+    const pending = await listPendingMuseJobs()
+    for (const job of pending) {
+      try {
+        const found = await fetchMuseResult(workerUrl, job.jobId)
+        if (!found) continue
+        await updateMuseJobResult(job.jobId, {
+          status: found.status,
+          blueprint: found.blueprint,
+          error: found.error,
+          updatedAt: found.updatedAt,
+        })
+      } catch {
+        // Best-effort per job: a failed fetch just retries next round.
+      }
+    }
+    return listMuseJobs()
+  })
+
+  ipcMain.handle(
+    'mw:muse-send-revision',
+    async (_event, parentJobId: string, note: string): Promise<MuseSendResult> => {
+      const parent = await getMuseJob(parentJobId)
+      if (!parent || parent.kind !== 'job') {
+        return {
+          ok: false,
+          jobId: '',
+          worker: 'failed',
+          telegram: 'skipped',
+          error: 'The original job was not found — it may have been sent before this version.',
+        }
+      }
+      const settings = await loadSettings()
+      const now = new Date().toISOString()
+      const job = buildMuseRevisionJob(parent, note.trim(), {
+        appVersion: app.getVersion(),
+        resultToken: randomUUID(),
+      })
+      const result = await sendMuseJob(job, {
+        botToken: settings.museTelegramBotToken?.trim() ?? '',
+        chatId: settings.museTelegramChatId?.trim() ?? '',
+        workerUrl: settings.museBellWorkerUrl?.trim() ?? '',
+        bellKey: settings.museBellKey?.trim() ?? '',
+      })
+      try {
+        await recordMuseJob({
+          jobId: job.jobId,
+          videoId: parent.videoId,
+          title: parent.title,
+          channelTitle: parent.channelTitle,
+          source: 'muse-results',
+          kind: 'revision',
+          parentJobId: parent.jobId,
+          revisionNote: note.trim(),
+          status: result.worker === 'sent' ? 'pending' : 'failed',
+          blueprint: null,
+          error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
+          createdAt: now,
+          updatedAt: now,
+        })
+      } catch {
+        // See mw:muse-send: the local record never breaks the send result.
+      }
+      return result
     },
   )
 

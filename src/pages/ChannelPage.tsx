@@ -140,7 +140,10 @@ export function ChannelPage() {
     }
   }
 
-  // Reopen from History: prefill the input and run the lookup once.
+  // Reopen from History: prefill the input and run the lookup when a
+  // prefill arrives. This must depend on lookupPrefill (not run once on
+  // mount): with Phase 15 keep-alive the page stays mounted, so a prefill
+  // set while it is hidden would otherwise never fire.
   useEffect(() => {
     const prefill = lookupPrefill
     if (prefill?.target === 'channel') {
@@ -149,7 +152,7 @@ export function ChannelPage() {
       void runLookup(prefill.input)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [lookupPrefill])
 
   return (
     <ModuleShell

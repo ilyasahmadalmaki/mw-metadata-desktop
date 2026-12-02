@@ -1,9 +1,18 @@
-# Deploying the "hydra-bell" Worker (Phase 14)
+# Deploying the "hydra-bell" Worker (Phase 14 + Phase 15)
 
 The bell is a tiny Cloudflare Worker: the app rings it (`POST /ring`) right
 before sending the job file to your Telegram bot, and Muse watches the bell
 so a click turns into work within seconds. It stores each job in KV
 (`job:<jobId>`) and keeps a `latest` pointer for polling.
+
+**Phase 15 adds the way back:** Muse writes each job's result into the bell
+(`POST /result`, authenticated by the per-job token the app embedded in the
+job JSON), and the app reads it (`GET /result/:id`) to show the blueprint in
+the **Hasil Muse** tab. After updating the Worker code you must **re-deploy**
+— paste the new single file and Deploy (step 2 below) — or in-app results
+stay stuck on "Membangunkan Muse…". Jobs sent by app versions before 0.15.0
+carry no `resultToken`, so they can never get an in-app result (their
+blueprint is already in the chat).
 
 You need a free Cloudflare account. Two ways to deploy — pick one.
 
@@ -11,10 +20,14 @@ You need a free Cloudflare account. Two ways to deploy — pick one.
 
 1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Worker** →
    name it `hydra-bell` → **Deploy** (it deploys a hello-world first).
-2. Open the Worker → **Edit code** (the editor supports multiple modules).
-   Replace `worker.js` with the contents of `worker/worker.js` from this
-   repo, then add a file `bell.mjs` (Explorer → **+**) with the contents
-   of `worker/bell.mjs`. **Deploy**.
+2. Open the Worker → **Edit code**. The dashboard editor does **not**
+   bundle a second module file — deploying `worker.js` + `bell.mjs` fails
+   with `Module not found: file://bundle/bell.mjs`. Use the single file
+   instead: **delete `bell.mjs` if it exists**, replace the whole contents
+   of `worker.js` with `worker/worker-single.js` from this repo
+   (regenerate it first with `node scripts/make-worker-single.mjs` after
+   any change to `worker/bell.mjs`), then **Deploy**. (The two-file
+   `worker.js` + `bell.mjs` still works with Wrangler CLI, option B.)
 3. **Storage & Databases** → **KV** → **Create a namespace** → name it
    `BELL_KV` (or any name — only the binding below matters).
 4. Back in the Worker → **Settings** → **Bindings** → **Add binding** →
@@ -61,6 +74,24 @@ curl -X POST https://hydra-bell.<you>.workers.dev/ring \
   -H "content-type: application/json" \
   -H "x-bell-key: wrong" \
   -d '{"jobId":"x"}'
+# → {"ok":false,"reason":"unauthorized"}
+
+# Write a result back (Phase 15 — Muse's side; <TOKEN> is the job's
+# resultToken, read from the stored job JSON, never the bell key):
+curl -X POST https://hydra-bell.<you>.workers.dev/result \
+  -H "content-type: application/json" \
+  -H "x-result-token: <TOKEN>" \
+  -d '{"jobId":"muse-dQw4w9WgXcQ-20261130220000","status":"done","blueprint":"# Test blueprint"}'
+# → {"ok":true,"jobId":"muse-dQw4w9WgXcQ-20261130220000","status":"done"}
+
+# Read a result (public; 404 until Muse writes one):
+curl https://hydra-bell.<you>.workers.dev/result/muse-dQw4w9WgXcQ-20261130220000
+
+# Wrong result token must fail with 401:
+curl -X POST https://hydra-bell.<you>.workers.dev/result \
+  -H "content-type: application/json" \
+  -H "x-result-token: wrong" \
+  -d '{"jobId":"muse-dQw4w9WgXcQ-20261130220000","status":"working"}'
 # → {"ok":false,"reason":"unauthorized"}
 ```
 

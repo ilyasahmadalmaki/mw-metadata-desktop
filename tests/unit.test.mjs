@@ -63,10 +63,13 @@ import {
 } from '../dist-electron/electron/engine/downloaderFormats.js'
 import {
   buildMuseJob,
+  buildMuseRevisionJob,
   buildTelegramCaption,
+  fetchMuseResult,
   sendMuseJob,
 } from '../dist-electron/electron/engine/museSend.js'
 import { handleBellRequest } from '../worker/bell.mjs'
+import { renderMarkdown } from '../dist-electron/shared/markdown.js'
 import { readFileSync } from 'node:fs'
 
 test('formatWib converts UTC timestamps to WIB (UTC+7)', () => {
@@ -1179,4 +1182,259 @@ test('bell: POST /ring validates the job, then GET /latest and GET /job serve it
   assert.deepEqual(await missing.json(), { ok: false, reason: 'not_found' })
   const unknown = await handleBellRequest(bellRequest('GET', '/nope'), BELL_ENV, kv)
   assert.equal(unknown.status, 404, 'unknown route -> 404')
+})
+
+/* ---------------- Worker bell results (Phase 15) ---------------- */
+
+const BELL_JOB_V15 = {
+  ...BELL_JOB,
+  jobId: 'muse-dQw4w9WgXcQ-20261130150406',
+  appVersion: '0.15.0',
+  resultToken: 'test-result-token-123',
+}
+
+async function ringV15Job(kv) {
+  const res = await handleBellRequest(
+    bellRequest('POST', '/ring', {
+      headers: { 'content-type': 'application/json', 'x-bell-key': 'FAKE-BELL-KEY-FOR-TESTS' },
+      body: JSON.stringify(BELL_JOB_V15),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(res.status, 200, 'v0.15 job rings ok')
+}
+
+test('bell: GET /result/:id reports not_found until Muse writes one', async () => {
+  const kv = fakeKv()
+  await ringV15Job(kv)
+  const res = await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)
+  assert.equal(res.status, 404, 'no result yet -> 404')
+  assert.deepEqual(await res.json(), { ok: false, reason: 'not_found' })
+})
+
+test('bell: POST /result requires the per-job token', async () => {
+  const kv = fakeKv()
+  await ringV15Job(kv)
+  const body = JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'working' })
+  const noToken = await handleBellRequest(
+    bellRequest('POST', '/result', { headers: { 'content-type': 'application/json' }, body }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(noToken.status, 401, 'missing token -> 401')
+  const wrongToken = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers: { 'content-type': 'application/json', 'x-result-token': 'wrong' },
+      body,
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(wrongToken.status, 401, 'wrong token -> 401')
+  const missingJob = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers: { 'content-type': 'application/json', 'x-result-token': 'whatever' },
+      body: JSON.stringify({ jobId: 'muse-nope-20261130000000', status: 'working' }),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(missingJob.status, 404, 'unknown job -> 404')
+  // A pre-0.15 job (no resultToken in the stored JSON) can never accept one.
+  const kvOld = fakeKv()
+  const rungOld = await handleBellRequest(
+    bellRequest('POST', '/ring', {
+      headers: { 'content-type': 'application/json', 'x-bell-key': 'FAKE-BELL-KEY-FOR-TESTS' },
+      body: JSON.stringify(BELL_JOB),
+    }),
+    BELL_ENV,
+    kvOld,
+  )
+  assert.equal(rungOld.status, 200, 'old job still rings')
+  const oldJob = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers: { 'content-type': 'application/json', 'x-result-token': 'anything' },
+      body: JSON.stringify({ jobId: BELL_JOB.jobId, status: 'working' }),
+    }),
+    BELL_ENV,
+    kvOld,
+  )
+  assert.equal(oldJob.status, 401, 'job without resultToken -> 401')
+})
+
+test('bell: POST /result validates status and blueprint, then GET /result serves it', async () => {
+  const kv = fakeKv()
+  await ringV15Job(kv)
+  const headers = { 'content-type': 'application/json', 'x-result-token': 'test-result-token-123' }
+  const badStatus = await handleBellRequest(
+    bellRequest('POST', '/result', { headers, body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'almost' }) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(badStatus.status, 400, 'unknown status -> 400')
+  const noBlueprint = await handleBellRequest(
+    bellRequest('POST', '/result', { headers, body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'done' }) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(noBlueprint.status, 400, 'done without blueprint -> 400')
+  const working = await handleBellRequest(
+    bellRequest('POST', '/result', { headers, body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'working' }) }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(working.status, 200, 'working ok')
+  assert.deepEqual(await working.json(), { ok: true, jobId: BELL_JOB_V15.jobId, status: 'working' })
+  const workingRead = await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)
+  const workingBody = await workingRead.json()
+  assert.equal(workingBody.status, 'working', 'working status readable')
+  assert.ok(typeof workingBody.updatedAt === 'string', 'updatedAt stamped')
+  const done = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers,
+      body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'done', blueprint: '# Blueprint v1' }),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(done.status, 200, 'done ok')
+  const read = await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)
+  const readBody = await read.json()
+  assert.equal(readBody.status, 'done', 'done status readable')
+  assert.equal(readBody.blueprint, '# Blueprint v1', 'blueprint stored')
+  // A later write overwrites (revisions replace the previous blueprint).
+  const done2 = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers,
+      body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'done', blueprint: '# Blueprint v2' }),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(done2.status, 200, 'overwrite ok')
+  const read2 = await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)
+  assert.equal((await read2.json()).blueprint, '# Blueprint v2', 'latest write wins')
+  const failed = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers,
+      body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'failed', error: 'proxy timed out' }),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(failed.status, 200, 'failed ok')
+  assert.equal((await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)).status, 200)
+  const failedBody = await (await handleBellRequest(bellRequest('GET', `/result/${BELL_JOB_V15.jobId}`), BELL_ENV, kv)).json()
+  assert.equal(failedBody.status, 'failed', 'failed readable')
+  assert.equal(failedBody.error, 'proxy timed out', 'error stored')
+})
+
+test('bell: POST /result rejects an oversized blueprint', async () => {
+  const kv = fakeKv()
+  await ringV15Job(kv)
+  const res = await handleBellRequest(
+    bellRequest('POST', '/result', {
+      headers: { 'content-type': 'application/json', 'x-result-token': 'test-result-token-123' },
+      body: JSON.stringify({ jobId: BELL_JOB_V15.jobId, status: 'done', blueprint: 'x'.repeat(100001) }),
+    }),
+    BELL_ENV,
+    kv,
+  )
+  assert.equal(res.status, 400, 'blueprint over 100k chars -> 400')
+})
+
+/* ---------------- "Kirim ke Muse" results (Phase 15) ---------------- */
+
+test('museSend: buildMuseJob carries a per-job resultToken', () => {
+  const job = buildMuseJob(MUSE_SUMMARY_FULL, { appVersion: '0.15.0', source: 'video-page', now: MUSE_NOW })
+  assert.match(
+    job.resultToken,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    'generated token is a UUID',
+  )
+  const fixed = buildMuseJob(MUSE_SUMMARY_FULL, {
+    appVersion: '0.15.0',
+    source: 'video-page',
+    now: MUSE_NOW,
+    resultToken: 'fixed-token-for-tests',
+  })
+  assert.equal(fixed.resultToken, 'fixed-token-for-tests', 'caller-provided token is used as-is')
+  assert.equal(fixed.jobId, job.jobId, 'same inputs give the same jobId')
+})
+
+test('museSend: buildMuseRevisionJob points at its parent with a minimal video block', () => {
+  const parent = {
+    jobId: 'muse-dQw4w9WgXcQ-20261130150405',
+    videoId: 'dQw4w9WgXcQ',
+    title: 'Rick Astley',
+    channelTitle: 'Rick Astley',
+  }
+  const rev = buildMuseRevisionJob(parent, 'ganti nama channelnya', {
+    appVersion: '0.15.0',
+    now: MUSE_NOW,
+    resultToken: 'rev-token',
+  })
+  assert.equal(rev.kind, 'revision', 'kind revision')
+  assert.equal(rev.parentJobId, parent.jobId, 'parentJobId')
+  assert.equal(rev.revisionNote, 'ganti nama channelnya', 'revisionNote')
+  assert.equal(rev.source, 'muse-results', 'source is the results page')
+  assert.equal(rev.resultToken, 'rev-token', 'own resultToken')
+  assert.equal(rev.video.videoId, 'dQw4w9WgXcQ', 'videoId')
+  assert.equal(rev.video.url, 'https://youtu.be/dQw4w9WgXcQ', 'url')
+  assert.ok(!('tags' in rev.video), 'revision video block carries no full payload')
+  assert.ok(!('description' in rev.video), 'no description in the revision block')
+})
+
+test('museSend: fetchMuseResult maps bell answers to result / null / throw', async () => {
+  const done = { jobId: 'muse-x-1', status: 'done', blueprint: '# B', updatedAt: '2026-12-02T00:00:00.000Z' }
+  const fetchOk = async () => jsonResponse(done)
+  assert.deepEqual(await fetchMuseResult('https://hydra-bell.test.workers.dev', 'muse-x-1', fetchOk), done, '200 returns the result')
+  const fetch404 = async () => jsonResponse({ ok: false, reason: 'not_found' }, 404)
+  assert.equal(await fetchMuseResult('https://hydra-bell.test.workers.dev', 'muse-x-1', fetch404), null, '404 means no result yet')
+  const fetchWrong = async () => jsonResponse({ ...done, jobId: 'muse-x-2' })
+  assert.equal(await fetchMuseResult('https://hydra-bell.test.workers.dev', 'muse-x-1', fetchWrong), null, 'mismatched jobId is ignored')
+  const fetch500 = async () => jsonResponse({ ok: false }, 500)
+  await assert.rejects(
+    fetchMuseResult('https://hydra-bell.test.workers.dev', 'muse-x-1', fetch500),
+    /HTTP 500/,
+    'non-404 errors throw so the poller retries',
+  )
+})
+
+/* ---------------- Blueprint Markdown (Phase 15) ---------------- */
+
+test('renderMarkdown renders headings, bold, lists, code and links — and escapes HTML', () => {
+  const html = renderMarkdown(
+    [
+      '# Channel Name',
+      '',
+      '## Title formula',
+      '',
+      'A **bold** claim and `inline code` plus https://youtu.be/dQw4w9WgXcQ',
+      '',
+      '- one',
+      '- two',
+      '',
+      '1. first',
+      '2. second',
+      '',
+      '---',
+      '',
+      '<script>alert(1)</script>',
+    ].join('\n'),
+  )
+  assert.ok(html.includes('<h1>Channel Name</h1>'), 'h1')
+  assert.ok(html.includes('<h2>Title formula</h2>'), 'h2')
+  assert.ok(html.includes('<strong>bold</strong>'), 'bold')
+  assert.ok(html.includes('<code>inline code</code>'), 'code span')
+  assert.ok(!html.includes('**bold**'), 'no raw bold markers left')
+  assert.ok(html.includes('<a href="https://youtu.be/dQw4w9WgXcQ"'), 'bare URL linked')
+  assert.ok(html.includes('<ul><li>one</li><li>two</li></ul>'), 'bullet list')
+  assert.ok(html.includes('<ol><li>first</li><li>second</li></ol>'), 'numbered list')
+  assert.ok(html.includes('<hr>'), 'rule')
+  assert.ok(!html.includes('<script>'), 'injected script tag is escaped, not rendered')
+  assert.ok(html.includes('&lt;script&gt;'), 'escaped script text survives as text')
+  // Bold markers inside a code span stay literal.
+  assert.ok(renderMarkdown('`a **b** c`').includes('<code>a **b** c</code>'), 'no bold inside code')
 })

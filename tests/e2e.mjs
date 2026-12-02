@@ -42,8 +42,11 @@ const shot = async (path) => {
   const s = await send('Page.captureScreenshot', { format: 'png' })
   if (s.result?.data) writeFileSync(path, Buffer.from(s.result.data, 'base64'))
 }
-const clickBtn = async (label, exact = false) => evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>${exact ? `x.textContent.trim()===${JSON.stringify(label)}` : `x.textContent.trim().startsWith(${JSON.stringify(label)})`}); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`)
-const setField = async (selector, value) => evalJs(`(() => { const el=document.querySelector(${JSON.stringify(selector)}); if(!el) return 'no field'; const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; const setter=Object.getOwnPropertyDescriptor(proto,'value').set; setter.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event('input',{bubbles:true})); return 'set' })()`)
+const clickBtn = async (label, exact = false) => evalJs(`(() => { const b=[...document.querySelectorAll('button')].filter(x=>x.offsetParent!==null).find(x=>${exact ? `x.textContent.trim()===${JSON.stringify(label)}` : `x.textContent.trim().startsWith(${JSON.stringify(label)})`}); if(!b) return 'NOT FOUND'; b.click(); return 'ok' })()`)
+// Phase 15: with keep-alive every work page stays mounted (hidden), so
+// selectors must pick the VISIBLE field — the first match in document
+// order may belong to a hidden page.
+const setField = async (selector, value) => evalJs(`(() => { const el=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.offsetParent!==null); if(!el) return 'no field'; const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; const setter=Object.getOwnPropertyDescriptor(proto,'value').set; setter.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event('input',{bubbles:true})); return 'set' })()`)
 const waitFor = async (text, timeoutMs = 30000) => {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
@@ -184,14 +187,14 @@ await setField('input[placeholder*="Channel URL"]', 'https://www.youtube.com/@Go
 await clickBtn('Load channel')
 check('tracker loads the channel', await waitFor('Tracking', 15000))
 check('tracker timeline lists snapshots', await has('video(s) analyzed'))
-console.log('select one snapshot:', await evalJs(`(() => { const boxes=[...document.querySelectorAll('input[type="checkbox"]')]; if (boxes.length < 1) return 'no boxes'; boxes[0].click(); return 'ok' })()`))
+console.log('select one snapshot:', await evalJs(`(() => { const boxes=[...document.querySelectorAll('input[type="checkbox"]')].filter(b=>b.offsetParent!==null); if (boxes.length < 1) return 'no boxes'; boxes[0].click(); return 'ok' })()`))
 check(
   'compare stays disabled with only 1 snapshot selected',
   (await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Select 2 snapshots')); return b ? b.disabled : 'no button' })()`)) === true,
 )
 console.log('take snapshot from tracker:', await clickBtn('Take snapshot'))
 check('tracker snapshot saves', await waitFor('Snapshot saved', 120000))
-console.log('select two snapshots:', await evalJs(`(() => { const boxes=[...document.querySelectorAll('input[type="checkbox"]')]; if (boxes.length < 3) return 'only ' + boxes.length + ' boxes'; boxes.filter(b=>b.checked).forEach(b=>b.click()); boxes[0].click(); boxes[2].click(); return 'ok' })()`))
+console.log('select two snapshots:', await evalJs(`(() => { const boxes=[...document.querySelectorAll('input[type="checkbox"]')].filter(b=>b.offsetParent!==null); if (boxes.length < 3) return 'only ' + boxes.length + ' boxes'; boxes.filter(b=>b.checked).forEach(b=>b.click()); boxes[0].click(); boxes[2].click(); return 'ok' })()`))
 console.log('compare from tracker:', await clickBtn('Compare selected'))
 check('tracker compare renders the report', await waitFor('Evolution report', 30000))
 check('report shows the executive summary', await has('Executive Summary'))
@@ -204,7 +207,7 @@ check(
 console.log('generate blueprint:', await clickBtn('Generate Blueprint'))
 check('blueprint wizard renders steps', await waitFor('steps done', 15000))
 check('blueprint offers the .md download', await has('Download .md'))
-console.log('check a blueprint step:', await evalJs(`(() => { const c=[...document.querySelectorAll('input[type="checkbox"]')].find(x=>(x.getAttribute('aria-label')||'').startsWith('Mark step done')); if(!c) return 'NOT FOUND'; c.click(); return 'ok' })()`))
+console.log('check a blueprint step:', await evalJs(`(() => { const c=[...document.querySelectorAll('input[type="checkbox"]')].filter(x=>x.offsetParent!==null).find(x=>(x.getAttribute('aria-label')||'').startsWith('Mark step done')); if(!c) return 'NOT FOUND'; c.click(); return 'ok' })()`))
 check(
   'blueprint progress counts the checked step',
   (await evalJs(`(() => { const el=[...document.querySelectorAll('*')].find(x=>x.children.length===0 && x.textContent.includes('steps done')); return el ? el.textContent : 'NOT FOUND' })()`)).startsWith('1 / '),
@@ -325,6 +328,58 @@ for (let i = 0; i < 80 && !barMoved; i++) {
 }
 check('downloader progress bar moves while downloading', barMoved)
 check('downloader audio download completes', await waitFor('Download complete.', 90000))
+
+/* ---------- Keep-alive (Phase 15): tab switches never reset a page ---------- */
+// The download above just completed — the exact bug the user reported was
+// the download display vanishing after a tab switch. Leave and come back.
+console.log('nav dashboard from downloader:', await clickBtn('Dashboard'))
+await sleep(600)
+console.log('nav back to downloader:', await clickBtn('Downloader'))
+await sleep(600)
+check('download-complete state survives a tab switch', await has('Download complete.'))
+
+// Typed-but-unsubmitted inputs survive a round trip.
+console.log('nav video for keep-alive:', await clickBtn('Video Scraper'))
+await sleep(600)
+await setField('input[placeholder*="youtu.be"]', 'https://youtu.be/dQw4w9WgXcQ')
+console.log('nav search:', await clickBtn('Search Explorer'))
+await sleep(600)
+console.log('nav back to video:', await clickBtn('Video Scraper'))
+await sleep(600)
+check(
+  'video input survives a tab switch',
+  (await evalJs(`(document.querySelector('input[placeholder*="youtu.be"]') || {}).value || ''`)).includes('dQw4w9WgXcQ'),
+)
+console.log('nav bulk for keep-alive:', await clickBtn('Bulk Scraper'))
+await sleep(600)
+await setField('textarea', 'https://youtu.be/dQw4w9WgXcQ')
+console.log('nav downloader:', await clickBtn('Downloader'))
+await sleep(600)
+console.log('nav back to bulk:', await clickBtn('Bulk Scraper'))
+await sleep(600)
+check(
+  'bulk textarea survives a tab switch',
+  (await evalJs(`(document.querySelector('textarea') || {}).value || ''`)).includes('dQw4w9WgXcQ'),
+)
+console.log('nav search for keep-alive:', await clickBtn('Search Explorer'))
+await sleep(600)
+await setField('input[placeholder*="Search keywords"]', 'keep-alive marker')
+console.log('nav video:', await clickBtn('Video Scraper'))
+await sleep(600)
+console.log('nav back to search:', await clickBtn('Search Explorer'))
+await sleep(600)
+check(
+  'search keywords survive a tab switch',
+  (await evalJs(`(document.querySelector('input[placeholder*="Search keywords"]') || {}).value || ''`)) === 'keep-alive marker',
+)
+
+/* ---------- Hasil Muse (Phase 15): nav + empty state ---------- */
+console.log('nav hasil muse:', await clickBtn('Hasil Muse'))
+await sleep(600)
+check('hasil muse page renders its title', await has('Hasil Muse'))
+// No job is ever sent by this suite (settings are unconfigured), so the
+// list stays empty across runs — the empty state is the honest check.
+check('hasil muse shows the empty state', await has('Belum ada kiriman'))
 
 /* ---------- Dashboard ---------- */
 console.log('nav dashboard:', await clickBtn('Dashboard'))

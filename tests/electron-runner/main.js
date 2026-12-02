@@ -368,6 +368,71 @@ app.whenReady().then(async () => {
     eq((await history.listHistory('', 200)).length, 0, 'empty after clear')
   })
 
+  /* ---------------- "Kirim ke Muse" sent jobs (Phase 15) ---------------- */
+  await test('muse jobs record, list, update result, leave the pending set', async () => {
+    const now = new Date().toISOString()
+    const parent = {
+      jobId: 'muse-dQw4w9WgXcQ-20261130120000',
+      videoId: 'dQw4w9WgXcQ',
+      title: 'Rick Astley test',
+      channelTitle: 'Rick Astley',
+      source: 'video-page',
+      kind: 'job',
+      parentJobId: null,
+      revisionNote: null,
+      status: 'pending',
+      blueprint: null,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await history.recordMuseJob(parent)
+    const revision = {
+      ...parent,
+      jobId: 'muse-dQw4w9WgXcQ-20261130120100',
+      kind: 'revision',
+      parentJobId: parent.jobId,
+      revisionNote: 'ganti nama channelnya',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    await history.recordMuseJob(revision)
+    const all = await history.listMuseJobs()
+    ok(all.some((j) => j.jobId === parent.jobId && j.kind === 'job'), 'parent listed')
+    ok(all.some((j) => j.jobId === revision.jobId && j.kind === 'revision'), 'revision listed')
+    ok(all[0].createdAt >= all[all.length - 1].createdAt, 'newest first')
+    const pending = await history.listPendingMuseJobs()
+    ok(pending.some((j) => j.jobId === parent.jobId), 'parent pending before a result')
+    ok(pending.some((j) => j.jobId === revision.jobId), 'revision pending too')
+    await history.updateMuseJobResult(parent.jobId, {
+      status: 'done',
+      blueprint: '# Test blueprint',
+      updatedAt: new Date().toISOString(),
+    })
+    const got = await history.getMuseJob(parent.jobId)
+    eq(got.status, 'done', 'status updated')
+    eq(got.blueprint, '# Test blueprint', 'blueprint stored')
+    const pendingAfter = await history.listPendingMuseJobs()
+    ok(!pendingAfter.some((j) => j.jobId === parent.jobId), 'done job leaves the pending set')
+    ok(pendingAfter.some((j) => j.jobId === revision.jobId), 'revision still pending')
+    // A 'working' update must not blank a stored blueprint.
+    await history.updateMuseJobResult(revision.jobId, {
+      status: 'working',
+      updatedAt: new Date().toISOString(),
+    })
+    eq((await history.getMuseJob(revision.jobId)).status, 'working', 'revision working')
+    await history.updateMuseJobResult(revision.jobId, {
+      status: 'done',
+      blueprint: '# Revised',
+      updatedAt: new Date().toISOString(),
+    })
+    await history.updateMuseJobResult(revision.jobId, {
+      status: 'working',
+      updatedAt: new Date().toISOString(),
+    })
+    eq((await history.getMuseJob(revision.jobId)).blueprint, '# Revised', 'working update keeps the blueprint')
+  })
+
   /* ---------------- Export / Import ---------------- */
   await test('exportData writes JSON + CSV + ZIP; importDataFile reads the ZIP back', async () => {
     const tmpDir = path.join(app.getPath('temp'), 'mw-test-export')

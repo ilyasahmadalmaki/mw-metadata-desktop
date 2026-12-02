@@ -16,6 +16,7 @@ export const MODULES: ModuleMeta[] = [
   { id: 'bulk', label: 'Bulk Scraper', description: 'Many URLs, playlists and channels at once', phase: 'Phase 3' },
   { id: 'search', label: 'Search Explorer', description: 'Find videos through YouTube search', phase: 'Phase 3' },
   { id: 'downloader', label: 'Downloader', description: 'Download videos and audio with yt-dlp', phase: 'Phase 12' },
+  { id: 'muse-results', label: 'Hasil Muse', description: 'Blueprints from Muse — progress and results', phase: 'Phase 15' },
   { id: 'thumbnails', label: 'Thumbnail Explorer', description: 'Thumbnail variants, preview and download', phase: 'Phase 4' },
   { id: 'archive', label: 'Archive Explorer', description: 'Filmot and Wayback lookups for dead videos', phase: 'Phase 4' },
   { id: 'api', label: 'API Explorer', description: 'Inspect raw JSON responses', phase: 'Phase 4' },

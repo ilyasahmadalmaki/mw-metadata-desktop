@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppInfo, AppSettings, ModuleId, ServiceStatus, ThemeMode } from '../../shared/mwApi'
+import type { AppInfo, AppSettings, ModuleId, MuseSentJob, ServiceStatus, ThemeMode } from '../../shared/mwApi'
 
 interface AppState {
   page: ModuleId
@@ -14,6 +14,8 @@ interface AppState {
   lookupPrefill: { target: ModuleId; input: string } | null
   /** Channel to load in the DNA tracker (set by the Channel page's shortcut). */
   dnaChannelId: string | null
+  /** "Kirim ke Muse" sent jobs + revisions (Phase 15), newest first. */
+  museJobs: MuseSentJob[]
   setPage: (page: ModuleId) => void
   setTheme: (theme: ThemeMode) => void
   setServiceStatus: (status: ServiceStatus) => void
@@ -23,6 +25,7 @@ interface AppState {
   setBulkPrefill: (text: string) => void
   setLookupPrefill: (prefill: { target: ModuleId; input: string } | null) => void
   setDnaChannelId: (channelId: string | null) => void
+  setMuseJobs: (jobs: MuseSentJob[]) => void
 }
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -40,6 +43,7 @@ export const useAppStore = create<AppState>()((set) => ({
   bulkPrefill: '',
   lookupPrefill: null,
   dnaChannelId: null,
+  museJobs: [],
   setPage: (page) => set({ page }),
   setTheme: (theme) => set({ theme }),
   setServiceStatus: (serviceStatus) => set({ serviceStatus }),
@@ -49,4 +53,5 @@ export const useAppStore = create<AppState>()((set) => ({
   setBulkPrefill: (bulkPrefill) => set({ bulkPrefill }),
   setLookupPrefill: (lookupPrefill) => set({ lookupPrefill }),
   setDnaChannelId: (dnaChannelId) => set({ dnaChannelId }),
+  setMuseJobs: (museJobs) => set({ museJobs }),
 }))

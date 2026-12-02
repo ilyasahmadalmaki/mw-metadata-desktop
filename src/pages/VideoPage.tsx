@@ -63,7 +63,10 @@ export function VideoPage() {
   const summary = (result?.kind === 'video' ? result.summary : null) as VideoSummary | null
   const thumb = summary?.thumbnails.maxres ?? summary?.thumbnails.high ?? summary?.thumbnails.medium
 
-  // Reopen from History: prefill the input and run the lookup once.
+  // Reopen from History: prefill the input and run the lookup when a
+  // prefill arrives. This must depend on lookupPrefill (not run once on
+  // mount): with Phase 15 keep-alive the page stays mounted, so a prefill
+  // set while it is hidden would otherwise never fire.
   useEffect(() => {
     const prefill = lookupPrefill
     if (prefill?.target === 'video') {
@@ -72,7 +75,7 @@ export function VideoPage() {
       void runLookup(prefill.input)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [lookupPrefill])
 
   return (
     <ModuleShell

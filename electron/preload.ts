@@ -36,6 +36,7 @@ import type {
   ImportResult,
   MuseSendResult,
   MuseSendSource,
+  MuseSentJob,
   MwApi,
   SearchParams,
   SearchResult,
@@ -113,6 +114,11 @@ const api: MwApi = {
     }>,
   museSend: (summary: VideoSummary, source: MuseSendSource) =>
     ipcRenderer.invoke('mw:muse-send', summary, source) as Promise<MuseSendResult>,
+  museListJobs: () => ipcRenderer.invoke('mw:muse-list-jobs') as Promise<MuseSentJob[]>,
+  musePollResults: () =>
+    ipcRenderer.invoke('mw:muse-poll-results') as Promise<MuseSentJob[]>,
+  museSendRevision: (parentJobId: string, note: string) =>
+    ipcRenderer.invoke('mw:muse-send-revision', parentJobId, note) as Promise<MuseSendResult>,
   dnaTakeSnapshot: (jobId: string, channelInput: string, videoLimit: DnaVideoLimit) =>
     ipcRenderer.invoke(
       'mw:dna-take-snapshot',

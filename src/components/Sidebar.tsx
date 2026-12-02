@@ -11,6 +11,7 @@ import {
   Play,
   Search,
   Settings,
+  Sparkles,
   Tv,
   Video,
 } from 'lucide-react'
@@ -26,6 +27,7 @@ const ICONS: Record<ModuleId, typeof LayoutDashboard> = {
   bulk: Layers,
   search: Search,
   downloader: Download,
+  'muse-results': Sparkles,
   thumbnails: Image,
   archive: Archive,
   api: Braces,

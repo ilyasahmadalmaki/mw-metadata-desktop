@@ -31,7 +31,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readdir, unlink } from 'node:fs/promises'
+import { mkdir, readdir, unlink } from 'node:fs/promises'
 import { app } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -395,6 +395,12 @@ export async function startDownload(params: StartDownloadParams): Promise<string
   const { jobId, url, options, onProgress } = params
   const bins = resolveBinaries()
   const customTokens = validateCustomOptions(options.customOptions)
+
+  // The output folder is the system Downloads folder, but it is not
+  // guaranteed to exist (a fresh VM / redirected profile). yt-dlp does
+  // not create it — without this the spawn "succeeds" and exits with no
+  // file, surfacing as the misleading "no file was produced" error.
+  await mkdir(bins.downloadsDir, { recursive: true })
 
   const emit = (partial: Partial<import('./downloaderFormats.js').DownloadProgress> & { status: import('./downloaderFormats.js').DownloadStatus; message: string }) => {
     onProgress({

@@ -107,6 +107,8 @@ function BeforeAfterStat({
 }
 
 export function DnaTrackerPage() {
+  const dnaChannelId = useAppStore((s) => s.dnaChannelId)
+  const setDnaChannelId = useAppStore((s) => s.setDnaChannelId)
   const [input, setInput] = useState('')
   const [channelId, setChannelId] = useState<string | null>(null)
   const [channelTitle, setChannelTitle] = useState<string | null>(null)
@@ -135,7 +137,6 @@ export function DnaTrackerPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
   const [deletingReportId, setDeletingReportId] = useState<number | null>(null)
   const jobIdRef = useRef<string | null>(null)
-  const prefillDoneRef = useRef(false)
 
   useEffect(() => {
     const unsubscribe = mw().onBulkProgress((p) => {
@@ -193,17 +194,16 @@ export function DnaTrackerPage() {
   }
 
   // Prefill from the Channel page's "Track this channel's DNA" shortcut.
+  // This must depend on dnaChannelId (not run once on mount): with Phase
+  // 15 keep-alive the page stays mounted, so a shortcut clicked while it
+  // is hidden would otherwise never fire.
   useEffect(() => {
-    if (prefillDoneRef.current) return
-    prefillDoneRef.current = true
-    const prefill = useAppStore.getState().dnaChannelId
-    if (prefill) {
-      useAppStore.getState().setDnaChannelId(null)
-      setInput(prefill)
-      void loadChannel(prefill)
-    }
+    if (!dnaChannelId) return
+    setDnaChannelId(null)
+    setInput(dnaChannelId)
+    void loadChannel(dnaChannelId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [dnaChannelId])
 
   const takeSnapshot = async () => {
     if (!channelId || taking) return

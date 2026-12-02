@@ -39,6 +39,7 @@ export function MuseSendButton({
 }) {
   const settings = useAppStore((s) => s.settings)
   const setPage = useAppStore((s) => s.setPage)
+  const setMuseJobs = useAppStore((s) => s.setMuseJobs)
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState<MuseSendResult | null>(null)
 
@@ -50,6 +51,14 @@ export function MuseSendButton({
     try {
       const res = await mw().museSend(summary, source)
       setResult(res)
+      // Phase 15: refresh the local sent-jobs list so the Hasil Muse tab
+      // shows the new job right away (its poller takes it from there).
+      if (res.jobId) {
+        void mw()
+          .museListJobs()
+          .then((jobs) => setMuseJobs(jobs))
+          .catch(() => undefined)
+      }
     } catch (err) {
       setResult({
         ok: false,

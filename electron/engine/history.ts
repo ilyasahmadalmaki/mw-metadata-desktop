@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import initSqlJs, { type Database } from 'sql.js'
+import type { MuseSentJob } from '../../shared/mwApi.js'
 import type {
   DnaEvent,
   DnaEvolutionReport,
@@ -162,6 +163,31 @@ async function getDb(): Promise<Database> {
           created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_dna_events_channel ON dna_evolution_events(channel_id, created_at DESC);
+        -- "Kirim ke Muse" sent jobs (Phase 15). One row per send AND per
+        -- revision (kind distinguishes them; a revision points at its
+        -- parent via parent_job_id). The results page shows one thread per
+        -- original job; a revision's blueprint overwrites its parent's
+        -- display. 'status' is the app-side rollup: 'pending' while the
+        -- bell holds no result yet, then the bell's status once Muse
+        -- writes one.
+        CREATE TABLE IF NOT EXISTS muse_jobs (
+          job_id TEXT PRIMARY KEY,
+          video_id TEXT NOT NULL,
+          title TEXT,
+          channel_title TEXT,
+          source TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'job',
+          parent_job_id TEXT,
+          revision_note TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          blueprint TEXT,
+          error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_muse_jobs_created ON muse_jobs(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_muse_jobs_parent ON muse_jobs(parent_job_id);
+        CREATE INDEX IF NOT EXISTS idx_muse_jobs_status ON muse_jobs(status);
       `)
       await persist(db)
       return db
@@ -707,4 +733,103 @@ export async function listDnaEvents(channelId: string, limit = 100): Promise<Dna
       createdAt: String(row.created_at),
     }
   })
+}
+
+/* ------------------------------------------------------------------ */
+/* "Kirim ke Muse" — sent jobs + results (Phase 15).                  */
+/* ------------------------------------------------------------------ */
+
+function rowToMuseJob(row: Record<string, unknown>): MuseSentJob {
+  const status = String(row.status ?? 'pending')
+  const kind = String(row.kind ?? 'job')
+  return {
+    jobId: String(row.job_id),
+    videoId: String(row.video_id),
+    title: row.title === null ? null : String(row.title),
+    channelTitle: row.channel_title === null ? null : String(row.channel_title),
+    source: String(row.source) as MuseSentJob['source'],
+    kind: kind === 'revision' ? 'revision' : 'job',
+    parentJobId: row.parent_job_id === null ? null : String(row.parent_job_id),
+    revisionNote: row.revision_note === null ? null : String(row.revision_note),
+    status:
+      status === 'working' || status === 'done' || status === 'failed'
+        ? status
+        : 'pending',
+    blueprint: row.blueprint === null ? null : String(row.blueprint),
+    error: row.error === null ? null : String(row.error),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+
+/**
+ * Record a send (or revision). INSERT OR REPLACE: a re-send with the same
+ * jobId (same video, same second) resets the row to pending — the bell
+ * holds the newest job under that id too.
+ */
+export async function recordMuseJob(job: MuseSentJob): Promise<void> {
+  const db = await getDb()
+  db.run(
+    `INSERT OR REPLACE INTO muse_jobs
+      (job_id, video_id, title, channel_title, source, kind, parent_job_id,
+       revision_note, status, blueprint, error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      job.jobId,
+      job.videoId,
+      job.title,
+      job.channelTitle,
+      job.source,
+      job.kind,
+      job.parentJobId,
+      job.revisionNote,
+      job.status,
+      job.blueprint,
+      job.error,
+      job.createdAt,
+      job.updatedAt,
+    ],
+  )
+  await persist(db)
+}
+
+export async function listMuseJobs(): Promise<MuseSentJob[]> {
+  const db = await getDb()
+  const res = db.exec('SELECT * FROM muse_jobs ORDER BY created_at DESC')
+  return rowsOf(res).map(rowToMuseJob)
+}
+
+export async function getMuseJob(jobId: string): Promise<MuseSentJob | null> {
+  const db = await getDb()
+  const res = db.exec('SELECT * FROM muse_jobs WHERE job_id = ?', [jobId])
+  const rows = rowsOf(res)
+  return rows.length === 0 ? null : rowToMuseJob(rows[0])
+}
+
+/** Jobs still waiting on Muse (for the poller). Oldest first. */
+export async function listPendingMuseJobs(): Promise<MuseSentJob[]> {
+  const db = await getDb()
+  const res = db.exec(
+    "SELECT * FROM muse_jobs WHERE status IN ('pending', 'working') ORDER BY created_at ASC",
+  )
+  return rowsOf(res).map(rowToMuseJob)
+}
+
+/**
+ * Apply a result Muse wrote to the bell. `blueprint`/`error` are only
+ * replaced when provided — a 'working' update must not blank a blueprint
+ * a previous write already stored.
+ */
+export async function updateMuseJobResult(
+  jobId: string,
+  update: { status: 'working' | 'done' | 'failed'; blueprint?: string; error?: string; updatedAt: string },
+): Promise<void> {
+  const db = await getDb()
+  db.run(
+    `UPDATE muse_jobs
+     SET status = ?, blueprint = COALESCE(?, blueprint), error = COALESCE(?, error), updated_at = ?
+     WHERE job_id = ?`,
+    [update.status, update.blueprint ?? null, update.error ?? null, update.updatedAt, jobId],
+  )
+  await persist(db)
 }

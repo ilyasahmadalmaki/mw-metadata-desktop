@@ -21,10 +21,12 @@
  * error text coming back from the Telegram step is scrubbed of the token
  * before it is returned.
  */
+import { randomUUID } from 'node:crypto'
 import { durationSeconds } from './dna.js'
 import type { VideoSummary } from './types.js'
 import type {
   MuseJob,
+  MuseJobResult,
   MuseJobThumbnail,
   MuseSendResult,
   MuseSendSource,
@@ -60,11 +62,15 @@ export interface MuseSendSettings {
 /**
  * Build the exact job JSON for a video. Any field the engine did not return
  * (null / empty string / empty array) is omitted entirely — never null-filled.
- * `now` is injectable so tests can pin the jobId timestamp.
+ * `now` is injectable so tests can pin the jobId timestamp. `resultToken`
+ * is the per-job capability Muse presents when writing the result back to
+ * the bell (Phase 15); when omitted, a fresh UUID is generated — the
+ * caller (ipc.ts) normally generates it so it can also be recorded with
+ * the local sent-job row.
  */
 export function buildMuseJob(
   summary: VideoSummary,
-  options: { appVersion: string; source: MuseSendSource; now?: Date },
+  options: { appVersion: string; source: MuseSendSource; now?: Date; resultToken?: string },
 ): MuseJob {
   const now = options.now ?? new Date()
   const stamp = now
@@ -87,6 +93,7 @@ export function buildMuseJob(
     appVersion: options.appVersion,
     createdAt: now.toISOString(),
     source: options.source,
+    resultToken: options.resultToken ?? randomUUID(),
     video: {
       videoId: summary.id,
       url: `https://youtu.be/${summary.id}`,
@@ -115,6 +122,66 @@ export function buildMuseJob(
         : {}),
     },
   }
+}
+
+/**
+ * Build a revision job (Phase 15): a lightweight follow-up that points at
+ * an already-sent job. The video block is minimal (id + URL + title) —
+ * Muse reads the full parent job from the bell (GET /job/:parentJobId) for
+ * context, plus the parent's previous blueprint (GET /result/:parentJobId).
+ * The revision gets its own jobId and resultToken; its result is written
+ * back under the REVISION jobId, and the app overwrites the parent's
+ * displayed blueprint with it.
+ */
+export function buildMuseRevisionJob(
+  parent: { jobId: string; videoId: string; title: string | null; channelTitle: string | null },
+  note: string,
+  options: { appVersion: string; now?: Date; resultToken?: string },
+): MuseJob {
+  const now = options.now ?? new Date()
+  const stamp = now
+    .toISOString()
+    .replace(/[-:T.Z]/g, '')
+    .slice(0, 14) // yyyymmddHHMMSS (UTC)
+  return {
+    jobId: `muse-${parent.videoId}-${stamp}`,
+    app: 'bringas-metadata',
+    appVersion: options.appVersion,
+    createdAt: now.toISOString(),
+    source: 'muse-results',
+    resultToken: options.resultToken ?? randomUUID(),
+    kind: 'revision',
+    parentJobId: parent.jobId,
+    revisionNote: note,
+    video: {
+      videoId: parent.videoId,
+      url: `https://youtu.be/${parent.videoId}`,
+      ...(parent.title ? { title: parent.title } : {}),
+      ...(parent.channelTitle ? { channelTitle: parent.channelTitle } : {}),
+    },
+  }
+}
+
+const RESULT_TIMEOUT_MS = 8000
+
+/**
+ * Fetch one job's result from the bell (Phase 15). Returns null when Muse
+ * has not written a result yet (HTTP 404). Throws on any other HTTP error
+ * or network failure — the poller treats a throw as "try again next
+ * round", never as a job failure.
+ */
+export async function fetchMuseResult(
+  workerUrl: string,
+  jobId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<MuseJobResult | null> {
+  const url = `${workerUrl.replace(/\/+$/, '')}/result/${encodeURIComponent(jobId)}`
+  const res = await fetchFn(url, { signal: AbortSignal.timeout(RESULT_TIMEOUT_MS) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`Bell answered HTTP ${res.status} for /result/${jobId}`)
+  const body = (await res.json().catch(() => null)) as MuseJobResult | null
+  if (!body || body.jobId !== jobId || !body.status) return null
+  return body
 }
 
 /** Caption for the Telegram document: title + URL + jobId, capped at 1024 chars. */

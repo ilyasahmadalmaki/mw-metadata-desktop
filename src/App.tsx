@@ -11,6 +11,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { DnaTrackerPage } from './pages/DnaTrackerPage'
 import { DownloaderPage } from './pages/DownloaderPage'
 import { HistoryPage } from './pages/HistoryPage'
+import { MuseResultsPage } from './pages/MuseResultsPage'
 import { PlaylistPage } from './pages/PlaylistPage'
 import { SearchPage } from './pages/SearchPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -26,6 +27,7 @@ const PAGES: Record<ModuleId, () => React.JSX.Element> = {
   bulk: BulkPage,
   search: SearchPage,
   downloader: DownloaderPage,
+  'muse-results': MuseResultsPage,
   thumbnails: ThumbnailsPage,
   archive: ArchivePage,
   api: ApiExplorerPage,
@@ -34,9 +36,26 @@ const PAGES: Record<ModuleId, () => React.JSX.Element> = {
   settings: SettingsPage,
 }
 
+/** Pages that stay mounted (hidden) across tab switches — see the render. */
+const KEEP_ALIVE_PAGES: ModuleId[] = [
+  'video',
+  'channel',
+  'playlist',
+  'bulk',
+  'search',
+  'downloader',
+  'muse-results',
+  'thumbnails',
+  'archive',
+  'api',
+  'dna',
+]
+
 export default function App() {
   const page = useAppStore((s) => s.page)
   const theme = useAppStore((s) => s.theme)
+  const museJobs = useAppStore((s) => s.museJobs)
+  const hasPendingMuseJobs = museJobs.some((j) => j.status === 'pending' || j.status === 'working')
   const [bridgeError, setBridgeError] = useState<string | null>(null)
 
   // Apply the theme class to <html> so Tailwind's class-based dark mode follows it.
@@ -111,6 +130,49 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
+  // Phase 15: load the local "Kirim ke Muse" sent-jobs list once at boot.
+  useEffect(() => {
+    let cancelled = false
+    try {
+      void mw()
+        .museListJobs()
+        .then((jobs) => {
+          if (!cancelled) useAppStore.getState().setMuseJobs(jobs)
+        })
+        .catch(() => undefined)
+    } catch {
+      // Bridge gone — the error screen handles it.
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Phase 15: poll the bell while any job is still waiting on Muse (10 s
+  // cadence, same as the hook). Stops by itself once nothing is pending.
+  useEffect(() => {
+    if (!hasPendingMuseJobs) return
+    let cancelled = false
+    const poll = () => {
+      try {
+        void mw()
+          .musePollResults()
+          .then((jobs) => {
+            if (!cancelled) useAppStore.getState().setMuseJobs(jobs)
+          })
+          .catch(() => undefined)
+      } catch {
+        // Bridge gone — the error screen handles it.
+      }
+    }
+    poll()
+    const timer = window.setInterval(poll, 10000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [hasPendingMuseJobs])
+
   if (bridgeError) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-zinc-100 p-8 text-center dark:bg-ink">
@@ -136,7 +198,20 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main className="flex-1 overflow-y-auto">
-          <Page />
+          {/* Phase 15 keep-alive: work pages stay mounted (hidden) so
+              switching tabs never resets their state — scrape results,
+              in-flight downloads and blueprint threads survive a tab
+              switch. Dashboard, History and Settings are NOT kept alive:
+              their data must refresh on every visit. */}
+          {KEEP_ALIVE_PAGES.map((id) => {
+            const KeepPage = PAGES[id]
+            return (
+              <div key={id} style={{ display: page === id ? undefined : 'none' }}>
+                <KeepPage />
+              </div>
+            )
+          })}
+          {KEEP_ALIVE_PAGES.includes(page) ? null : <Page />}
         </main>
       </div>
     </div>
