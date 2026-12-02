@@ -398,6 +398,19 @@ export function parseSizeLabel(label: string): number | null {
 }
 
 /**
+ * Pure decision (Phase 16): was this child exit a user cancel? The
+ * `cancelled` flag (set by cancelDownload) wins; the POSIX signal names
+ * are the fallback for Linux/macOS runs. Lives here (not downloader.ts)
+ * so plain `node --test` can cover it — downloader.ts imports Electron.
+ * The Windows case is (cancelled=true, signal=null): on Windows Node
+ * never reports the SIGTERM/SIGKILL signal name, so without the flag a
+ * cancel was misread as a failure — or as nothing at all.
+ */
+export function isCancelledClose(cancelled: boolean, signal: NodeJS.Signals | null): boolean {
+  return cancelled || signal === 'SIGTERM' || signal === 'SIGKILL'
+}
+
+/**
  * Parse a yt-dlp progress line:
  *   [download]  45.2% of 1.23GiB at 2.10MiB/s ETA 00:30
  * Returns null for any other line.

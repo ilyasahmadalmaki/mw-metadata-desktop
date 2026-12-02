@@ -56,12 +56,14 @@ import {
 import {
   DownloaderError,
   formatBytes,
+  isCancelledClose,
   parseDownloadProgressLine,
   parseFormats,
   tokenizeOptions,
   validateCustomOptions,
 } from '../dist-electron/electron/engine/downloaderFormats.js'
 import {
+  buildMuseContinuationJob,
   buildMuseJob,
   buildMuseRevisionJob,
   buildTelegramCaption,
@@ -70,6 +72,11 @@ import {
 } from '../dist-electron/electron/engine/museSend.js'
 import { handleBellRequest } from '../worker/bell.mjs'
 import { renderMarkdown } from '../dist-electron/shared/markdown.js'
+import {
+  cleanBlueprintText,
+  extractSectionCopy,
+  splitBlueprintSections,
+} from '../dist-electron/shared/blueprint.js'
 import { readFileSync } from 'node:fs'
 
 test('formatWib converts UTC timestamps to WIB (UTC+7)', () => {
@@ -1437,4 +1444,137 @@ test('renderMarkdown renders headings, bold, lists, code and links — and escap
   assert.ok(html.includes('&lt;script&gt;'), 'escaped script text survives as text')
   // Bold markers inside a code span stay literal.
   assert.ok(renderMarkdown('`a **b** c`').includes('<code>a **b** c</code>'), 'no bold inside code')
+})
+
+/* ---------------- Phase 16: blueprint cleanup, sections, continuations, cancel ---------------- */
+
+const BLUEPRINT_FIXTURE = [
+  '# Blueprint Channel — Drift Phonk / Night Drive (dari TOKYO NIGHT DRIVE)',
+  '',
+  '## 1. Sumber',
+  '- **Video:** "TOKYO NIGHT DRIVE" — dari `video.title`',
+  '- **Channel sumber:** TOKYO NIGHT DRIFT — dari `video.channelTitle` (channelId `UCj4nX6VNGIpHEeVuqvomfPw`)',
+  '- **Kategori:** Music — dari `video.categoryId 10` + `video.category "Music"`. Pakai Music, bukan People & Blogs.',
+  '- **Publish:** Rabu, 2 Desember 2026, 13:42 WIB — dari `video.publishedAt` (2026-12-02T06:42:23Z)',
+  '- **Durasi:** 6:22 (382 detik) — dari `video.duration` / `video.durationSeconds`',
+  '- **Thumbnail:** tersedia sampai maxres 1280×720 — dari `thumbnails[0]` (1280×720).',
+  '',
+  '## 2. Nama channel (3 opsi)',
+  '1. **NEON DRIFT CLUB** ⭐ (rekomendasi) — paling gampang diingat, langsung kebaca niche-nya.',
+  '2. **MIDNIGHT PHONK GARAGE** — nuansa bengkel malam, cocok buat phonk.',
+  '3. **ASPHALT PHONK** — pendek, keras, gampang dicari.',
+  '',
+  '## 3. Setting YT Studio',
+  '**Deskripsi channel:**',
+  '> Night drives, neon streets, and bass that shakes the asphalt.',
+  '>',
+  '> New mixes every week.',
+  '',
+  '**Formula judul default:** `[TEMA] [TAHUN] [EMOJI] [GAYA] | [SETTING] & [VIBE]` — mengikuti struktur `video.title` sumber.',
+  '',
+  '## 4. Formula judul (dari struktur judul sumber)',
+  '1. **[GENRE] [TAHUN] [EMOJI] [GAYA] | [SETTING] & [VIBE]** — contoh: `DRIFT PHONK 2026`',
+  '',
+  '## 5. Tag / keyword',
+  '- **Tag sumber:** tidak ada — `video.tags` kosong.',
+  '- **Keyword inti niche (dari kata-kata di judul sumber):** drift phonk, japanese drift phonk, night drive, neon vibes, extreme bass',
+].join('\n')
+
+test('blueprint: cleanBlueprintText strips every "— dari video.xxx" fragment', () => {
+  const cleaned = cleanBlueprintText(BLUEPRINT_FIXTURE)
+  assert.ok(!cleaned.includes('dari `video.'), 'no backticked video.* citation survives')
+  assert.ok(!cleaned.includes('video.title'), 'video.title gone')
+  assert.ok(!cleaned.includes('video.categoryId'), 'categoryId gone')
+  assert.ok(!cleaned.includes('video.publishedAt'), 'publishedAt gone')
+  assert.ok(!cleaned.includes('video.duration'), 'duration gone')
+  assert.ok(!cleaned.includes('thumbnails[0]'), 'thumbnails ref gone')
+  assert.ok(!cleaned.includes('mengikuti struktur'), 'structure variant gone')
+  assert.ok(!cleaned.includes('channelId `UCj4'), 'channelId paren gone')
+  // Facts survive, punctuation intact.
+  assert.ok(cleaned.includes('"TOKYO NIGHT DRIVE"'), 'title survives')
+  assert.ok(cleaned.includes('**Kategori:** Music. Pakai Music, bukan People & Blogs.'), 'category sentence intact')
+  assert.ok(cleaned.includes('13:42 WIB'), 'publish time survives')
+  assert.ok(cleaned.includes('6:22 (382 detik)'), 'duration survives')
+  assert.ok(cleaned.includes('tersedia sampai maxres 1280×720.'), 'thumbnail line intact')
+  // Legit prose that merely mentions "dari" without a field ref survives.
+  assert.ok(cleaned.includes('Keyword inti niche (dari kata-kata di judul sumber)'), 'legit "dari" prose kept')
+  assert.ok(cleaned.includes('NEON DRIFT CLUB'), 'names survive')
+})
+
+test('blueprint: splitBlueprintSections splits on ## headings, keeps the prelude', () => {
+  const sections = splitBlueprintSections(cleanBlueprintText(BLUEPRINT_FIXTURE))
+  assert.equal(sections.length, 6, 'prelude + 5 numbered sections')
+  assert.equal(sections[0].title, '', 'prelude has no title')
+  assert.ok(sections[0].body.startsWith('# Blueprint Channel'), 'prelude is the h1 line')
+  assert.equal(sections[1].title, '1. Sumber', 'first section title')
+  assert.equal(sections[2].title, '2. Nama channel (3 opsi)', 'names section title')
+  assert.ok(!sections[1].body.includes('##'), 'heading lines are stripped from bodies')
+})
+
+test('blueprint: extractSectionCopy pulls names, description, titles, tags', () => {
+  const sections = splitBlueprintSections(cleanBlueprintText(BLUEPRINT_FIXTURE))
+  const byTitle = (frag) => sections.find((s) => s.title.includes(frag))
+  const names = extractSectionCopy(byTitle('Nama channel').title, byTitle('Nama channel').body)
+  assert.equal(names.label, 'Salin nama', 'names label')
+  assert.equal(names.text, 'NEON DRIFT CLUB\nMIDNIGHT PHONK GARAGE\nASPHALT PHONK', 'names only, one per line')
+  const desc = extractSectionCopy(byTitle('Setting').title, byTitle('Setting').body)
+  assert.equal(desc.label, 'Salin deskripsi', 'description label')
+  assert.equal(
+    desc.text,
+    'Night drives, neon streets, and bass that shakes the asphalt.\n\nNew mixes every week.',
+    'first blockquote, de-quoted',
+  )
+  const titles = extractSectionCopy(byTitle('Formula judul').title, byTitle('Formula judul').body)
+  assert.equal(titles.label, 'Salin formula judul', 'titles label')
+  assert.ok(titles.text.includes('DRIFT PHONK 2026'), 'formula + example copied whole')
+  const tags = extractSectionCopy(byTitle('Tag').title, byTitle('Tag').body)
+  assert.equal(tags.label, 'Salin tag', 'tags label')
+  assert.equal(
+    tags.text,
+    'drift phonk, japanese drift phonk, night drive, neon vibes, extreme bass',
+    'keyword bullet list extracted',
+  )
+  assert.equal(extractSectionCopy('1. Sumber', byTitle('Sumber').body), null, 'source section has no copy button')
+})
+
+test('renderMarkdown renders a blockquote as a quote box, never a literal ">"', () => {
+  const html = renderMarkdown('> Night drives, neon streets.\n>\n> New mixes every week.')
+  assert.ok(html.includes('<blockquote>'), 'blockquote tag')
+  assert.ok(html.includes('Night drives, neon streets.<br><br>New mixes every week.'), 'lines joined, blank line kept')
+  assert.ok(!html.includes('&gt;'), 'no literal > leaks into the output')
+  // A > inside normal prose still escapes.
+  assert.ok(renderMarkdown('a > b').includes('a &gt; b'), 'prose > still escaped')
+  // Bold inside a quote still works.
+  assert.ok(renderMarkdown('> **Bold** night').includes('<strong>Bold</strong>'), 'bold inside quote')
+})
+
+test('museSend: buildMuseContinuationJob points at its locked parent with a note', () => {
+  const parent = {
+    jobId: 'muse-JYC12XHujyc-20261202082235',
+    videoId: 'JYC12XHujyc',
+    title: 'TOKYO NIGHT DRIVE',
+    channelTitle: 'TOKYO NIGHT DRIFT',
+  }
+  const cont = buildMuseContinuationJob(parent, 'buatin judul + deskripsi + tag buat video ke-2', {
+    appVersion: '0.16.0',
+    now: MUSE_NOW,
+    resultToken: 'cont-token',
+  })
+  assert.equal(cont.kind, 'continuation', 'kind continuation')
+  assert.equal(cont.parentJobId, parent.jobId, 'parentJobId')
+  assert.equal(cont.continuationNote, 'buatin judul + deskripsi + tag buat video ke-2', 'continuationNote')
+  assert.equal(cont.source, 'muse-results', 'source is the results page')
+  assert.equal(cont.resultToken, 'cont-token', 'own resultToken')
+  assert.equal(cont.video.videoId, 'JYC12XHujyc', 'videoId')
+  assert.ok(!('tags' in cont.video), 'continuation video block carries no full payload')
+  assert.ok(!('revisionNote' in cont), 'continuation carries no revisionNote')
+})
+
+test('downloader: isCancelledClose — the flag decides, signals are the fallback', () => {
+  assert.equal(isCancelledClose(true, null), true, 'Windows case: flag set, signal null')
+  assert.equal(isCancelledClose(true, 'SIGKILL'), true, 'flag set + signal')
+  assert.equal(isCancelledClose(false, 'SIGTERM'), true, 'POSIX SIGTERM')
+  assert.equal(isCancelledClose(false, 'SIGKILL'), true, 'POSIX SIGKILL')
+  assert.equal(isCancelledClose(false, null), false, 'plain exit is not a cancel')
+  assert.equal(isCancelledClose(false, 'SIGINT'), false, 'other signals are not cancels')
 })

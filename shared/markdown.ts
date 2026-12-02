@@ -50,6 +50,21 @@ export function renderMarkdown(text: string): string {
       i += 1
       continue
     }
+    // Blockquote (Phase 16): consecutive `> ` lines become one quote
+    // block. The `>` prefix is stripped from the RAW line (before the
+    // inline escaper runs), so it never leaks into the output as text.
+    const quote = line.match(/^\s*>\s?(.*)$/)
+    if (quote) {
+      const quoted: string[] = []
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*>\s?(.*)$/)
+        if (!m) break
+        quoted.push(inline(m[1].trim()))
+        i += 1
+      }
+      blocks.push(`<blockquote>${quoted.join('<br>')}</blockquote>`)
+      continue
+    }
     if (/^\s*(-{3,}|_{3,}|\*{3,})\s*$/.test(line)) {
       blocks.push('<hr>')
       i += 1

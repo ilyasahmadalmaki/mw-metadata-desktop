@@ -1,4 +1,4 @@
-import { ArrowRight, History, Layers, Play, Search } from 'lucide-react'
+import { ArrowRight, History, Layers, Play, Search, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { formatWib, formatWibTime } from '../../shared/format'
 import type { HistoryEntry, HistoryStats } from '../../shared/mwApi'
@@ -10,12 +10,14 @@ const QUICK_ACCESS = [
   { id: 'video' as const, label: 'Video Scraper', icon: Play, blurb: 'Look up one video' },
   { id: 'bulk' as const, label: 'Bulk Scraper', icon: Layers, blurb: 'Many URLs at once' },
   { id: 'search' as const, label: 'Search Explorer', icon: Search, blurb: 'Find videos by keyword' },
+  { id: 'muse-results' as const, label: 'Hasil Muse', icon: Sparkles, blurb: 'Blueprints from Muse' },
 ]
 
 export function DashboardPage() {
   const setPage = useAppStore((s) => s.setPage)
   const serviceStatus = useAppStore((s) => s.serviceStatus)
   const appInfo = useAppStore((s) => s.appInfo)
+  const museJobs = useAppStore((s) => s.museJobs)
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [recent, setRecent] = useState<HistoryEntry[]>([])
 
@@ -39,6 +41,11 @@ export function DashboardPage() {
     { label: 'Playlists inspected', value: stats ? stats.playlists.toLocaleString('en-US') : '—' },
     { label: 'History entries', value: stats ? stats.entries.toLocaleString('en-US') : '—' },
   ]
+  // Latest finished blueprint (Phase 16): the dashboard points at it so
+  // a fresh result is one click away instead of buried in the tab.
+  const latestBlueprint = museJobs.find(
+    (j) => j.kind === 'job' && j.status === 'done' && j.blueprint,
+  )
 
   return (
     <ModuleShell title="Dashboard" description="Overview of recent scraping activity.">
@@ -101,9 +108,9 @@ export function DashboardPage() {
                 key={q.id}
                 type="button"
                 onClick={() => setPage(q.id)}
-                className="flex w-full items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2.5 text-left transition-colors hover:border-violet-500/50 hover:bg-violet-500/5 dark:border-edge dark:hover:bg-white/5"
+                className="flex w-full items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2.5 text-left transition-colors hover:border-cyan-400/50 hover:bg-cyan-400/5 dark:border-edge dark:hover:bg-white/5"
               >
-                <q.icon className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                <q.icon className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />
                 <span className="flex-1">
                   <span className="block text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {q.label}
@@ -114,6 +121,24 @@ export function DashboardPage() {
               </button>
             ))}
           </div>
+          {latestBlueprint ? (
+            <button
+              type="button"
+              onClick={() => setPage('muse-results')}
+              className="mt-3 flex w-full items-center gap-3 rounded-lg border border-cyan-400/30 bg-cyan-400/5 px-3 py-2.5 text-left transition-colors hover:bg-cyan-400/10"
+            >
+              <Sparkles className="h-4 w-4 shrink-0 text-cyan-500 dark:text-cyan-300" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                  Blueprint terbaru: {latestBlueprint.title ?? latestBlueprint.videoId}
+                </span>
+                <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                  Selesai · buka di Hasil Muse
+                </span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -131,7 +156,7 @@ export function DashboardPage() {
             {recent.map((entry) => (
               <li key={entry.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                 <span className="min-w-0 flex-1 truncate text-zinc-900 dark:text-zinc-100">
-                  <span className="mr-2 rounded-full bg-violet-600/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                  <span className="mr-2 rounded-full bg-cyan-400/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300">
                     {entry.kind}
                   </span>
                   {entry.title ?? entry.input}
@@ -146,7 +171,7 @@ export function DashboardPage() {
         <button
           type="button"
           onClick={() => setPage('history')}
-          className="mt-3 text-sm text-violet-600 hover:underline dark:text-violet-400"
+          className="mt-3 text-sm text-cyan-600 hover:underline dark:text-cyan-300"
         >
           Open full history →
         </button>

@@ -1,4 +1,5 @@
-import { Copy, Minus, Moon, RefreshCw, Sun, X } from 'lucide-react'
+import { Copy, Minus, Moon, RefreshCw, Search, Sun, X } from 'lucide-react'
+import { CommandPalette } from './CommandPalette'
 import { moduleMeta } from '../lib/modules'
 import { mw } from '../lib/mw'
 import { useAppStore } from '../lib/store'
@@ -7,6 +8,7 @@ export function Topbar() {
   const page = useAppStore((s) => s.page)
   const theme = useAppStore((s) => s.theme)
   const setTheme = useAppStore((s) => s.setTheme)
+  const setPaletteOpen = useAppStore((s) => s.setPaletteOpen)
   const serviceStatus = useAppStore((s) => s.serviceStatus)
   const setServiceStatus = useAppStore((s) => s.setServiceStatus)
   const maximized = useAppStore((s) => s.maximized)
@@ -61,6 +63,19 @@ export function Topbar() {
       </div>
 
       <div className="no-drag ml-auto flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          title="Lompat ke modul (Ctrl+K)"
+          className="hidden items-center gap-2 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs text-zinc-500 transition-colors hover:border-cyan-400/50 hover:text-cyan-600 sm:flex dark:border-edge dark:text-zinc-400 dark:hover:text-cyan-300"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span>Cari modul…</span>
+          <kbd className="rounded border border-zinc-200 bg-zinc-100 px-1 font-mono text-[10px] dark:border-edge dark:bg-white/5">
+            Ctrl K
+          </kbd>
+        </button>
+
         <button
           type="button"
           onClick={() => void refreshStatus()}
@@ -120,6 +135,7 @@ export function Topbar() {
           <X className="h-4 w-4" />
         </button>
       </div>
+      <CommandPalette />
     </header>
   )
 }

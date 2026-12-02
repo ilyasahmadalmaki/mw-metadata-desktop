@@ -33,13 +33,13 @@ import { TimeRangeSlider } from '../components/TimeRangeSlider'
 import { mw } from '../lib/mw'
 
 const inputClass =
-  'h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
+  'h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
 
 const selectClass =
-  'h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
+  'h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-100'
 
 const primaryBtn =
-  'inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-60'
+  'inline-flex h-10 items-center gap-2 rounded-lg bg-cyan-600 px-4 text-sm font-medium text-white transition-colors hover:bg-cyan-500 disabled:opacity-60'
 
 const ghostBtn =
   'inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-60 dark:border-edge dark:bg-panel2 dark:text-zinc-200 dark:hover:bg-white/5'
@@ -94,10 +94,18 @@ export function DownloaderPage() {
   const [progress, setProgress] = useState<DownloadProgress | null>(null)
   const [savedPath, setSavedPath] = useState<string | null>(null)
   const jobIdRef = useRef<string | null>(null)
+  /** Last REAL progress event (Phase 16): the optimistic 'cancelled'
+   * state never overwrites this, so a failed cancel can restore the
+   * true state instead of leaving the page stuck. */
+  const progressRef = useRef<DownloadProgress | null>(null)
+  const [confirmingCancel, setConfirmingCancel] = useState(false)
 
   useEffect(() => {
     const unsubscribe = mw().onDownloadProgress((p) => {
-      if (p.jobId === jobIdRef.current) setProgress(p)
+      if (p.jobId === jobIdRef.current) {
+        progressRef.current = p
+        setProgress(p)
+      }
     })
     return unsubscribe
   }, [])
@@ -176,7 +184,8 @@ export function DownloaderPage() {
     jobIdRef.current = id
     setJobId(id)
     setError(null)
-    setProgress({
+    setConfirmingCancel(false)
+    const starting: DownloadProgress = {
       jobId: id,
       status: 'starting',
       percent: 0,
@@ -187,7 +196,9 @@ export function DownloaderPage() {
       message: 'Starting download…',
       filePath: null,
       error: null,
-    })
+    }
+    progressRef.current = starting
+    setProgress(starting)
     setSavedPath(null)
     const options: DownloadOptions = {
       mode,
@@ -204,16 +215,37 @@ export function DownloaderPage() {
       setSavedPath(filePath)
     } catch (err) {
       // The progress event already carries 'cancelled'/'failed'; only show
-      // a message box for a real failure.
-      if (jobIdRef.current === id && progress?.status !== 'cancelled') {
-        setError(err instanceof Error ? err.message : 'Download failed.')
+      // a message box for a real failure. A cancel must never surface as
+      // a red error: the message check covers the race where the
+      // rejection lands before the 'cancelled' progress event reaches
+      // this page (the old code read the stale `progress` state here).
+      const message = err instanceof Error ? err.message : 'Download failed.'
+      if (
+        jobIdRef.current === id &&
+        progressRef.current?.status !== 'cancelled' &&
+        !/cancelled/i.test(message)
+      ) {
+        setError(message)
       }
     }
   }
 
   const cancelDownload = async () => {
     if (!jobId) return
-    await mw().downloadCancel(jobId)
+    setConfirmingCancel(false)
+    // Optimistic: show "Dibatalkan" at once — the engine's 'cancelled'
+    // progress event confirms it a moment later. progressRef keeps the
+    // last real event, so a failed cancel restores the true state and
+    // says so, instead of leaving the button dead with no feedback.
+    const lastReal = progressRef.current
+    if (lastReal) {
+      setProgress({ ...lastReal, status: 'cancelled', message: 'Download dibatalkan.' })
+    }
+    const ok = await mw().downloadCancel(jobId)
+    if (!ok) {
+      setProgress(lastReal)
+      setError('Download sudah tidak berjalan — mungkin sudah selesai atau gagal.')
+    }
   }
 
   const reveal = async () => {
@@ -226,7 +258,9 @@ export function DownloaderPage() {
       description="Download a YouTube video or its audio with the bundled yt-dlp. Files save to your system Downloads folder."
     >
       <div className="space-y-4">
-        {/* URL + fetch */}
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <div className="space-y-4">
+            {/* URL + fetch */}
         <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-edge dark:bg-panel">
           <label className="mb-2 block text-sm font-medium text-zinc-700 dark:text-zinc-300" htmlFor="dl-url">
             Video URL or ID
@@ -291,7 +325,7 @@ export function DownloaderPage() {
                       onClick={() => void fetchInfo(entry.url)}
                       disabled={fetchingInfo || downloading}
                     >
-                      <Play className="h-4 w-4 shrink-0 text-violet-500" />
+                      <Play className="h-4 w-4 shrink-0 text-cyan-400" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
                           {entry.title}
@@ -405,11 +439,30 @@ export function DownloaderPage() {
                 <Download className="h-4 w-4" />
                 Download
               </button>
-              {downloading && (
-                <button type="button" className={ghostBtn} onClick={() => void cancelDownload()}>
+              {downloading && !confirmingCancel && (
+                <button type="button" className={ghostBtn} onClick={() => setConfirmingCancel(true)}>
                   <Square className="h-4 w-4" />
                   Cancel
                 </button>
+              )}
+              {downloading && confirmingCancel && (
+                <span className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+                  Batalin download ini? File yang sudah terunduh sebagian akan dihapus.
+                  <button
+                    type="button"
+                    onClick={() => void cancelDownload()}
+                    className="rounded-md bg-amber-600 px-2 py-1 text-xs font-medium text-white"
+                  >
+                    Ya, batalin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingCancel(false)}
+                    className="rounded-md border border-amber-500/40 px-2 py-1 text-xs font-medium"
+                  >
+                    Lanjut download
+                  </button>
+                </span>
               )}
               {done && savedPath && (
                 <button type="button" className={ghostBtn} onClick={() => void reveal()}>
@@ -423,7 +476,7 @@ export function DownloaderPage() {
             <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-edge">
               <button
                 type="button"
-                className="text-sm font-medium text-violet-600 hover:text-violet-500 dark:text-violet-400"
+                className="text-sm font-medium text-cyan-600 hover:text-cyan-400 dark:text-cyan-300"
                 onClick={() => setShowMore((v) => !v)}
               >
                 {showMore ? 'Hide more options' : 'More options'}
@@ -458,7 +511,7 @@ export function DownloaderPage() {
                         checked={subtitles}
                         onChange={(e) => setSubtitles(e.target.checked)}
                         disabled={downloading}
-                        className="h-4 w-4 rounded border-zinc-300 accent-violet-600"
+                        className="h-4 w-4 rounded border-zinc-300 accent-cyan-400"
                       />
                       Subtitles
                     </label>
@@ -513,8 +566,9 @@ export function DownloaderPage() {
             </div>
           </div>
         )}
-
-        {/* Progress / result */}
+          </div>
+          <div className="space-y-4">
+            {/* Progress / result */}
         {progress && (
           <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-edge dark:bg-panel">
             <div className="flex items-center gap-2">
@@ -525,7 +579,7 @@ export function DownloaderPage() {
               ) : cancelled ? (
                 <XCircle className="h-5 w-5 text-amber-500" />
               ) : (
-                <Download className="h-5 w-5 animate-pulse text-violet-500" />
+                <Download className="h-5 w-5 animate-pulse text-cyan-400" />
               )}
               <p className="text-sm font-medium text-zinc-900 dark:text-zinc-50">{progress.message}</p>
             </div>
@@ -562,8 +616,8 @@ export function DownloaderPage() {
                     id="dl-progress-bar"
                     className={`h-full rounded-full transition-all ${
                       progress.status === 'starting'
-                        ? 'w-1/3 animate-pulse bg-violet-500'
-                        : 'bg-violet-600'
+                        ? 'w-1/3 animate-pulse bg-cyan-400'
+                        : 'bg-cyan-600'
                     }`}
                     style={
                       progress.status === 'starting'
@@ -584,12 +638,19 @@ export function DownloaderPage() {
             )}
           </div>
         )}
+        {!progress && (
+          <div className="rounded-xl border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-edge dark:text-zinc-400">
+            Belum ada download — progress dan hasil muncul di sini begitu download jalan.
+          </div>
+        )}
 
         <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
           Powered by the bundled yt-dlp 2026.11.23 + FFmpeg 9.1 + Node v22.23.5 — no
           personal API key, no proxy quota. Single video only: a playlist link
           downloads one video. Files save to your system Downloads folder.
         </p>
+          </div>
+        </div>
       </div>
     </ModuleShell>
   )

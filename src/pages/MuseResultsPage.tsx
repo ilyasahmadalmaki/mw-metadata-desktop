@@ -1,13 +1,21 @@
 import {
   Download,
   Loader2,
+  Lock,
+  LockOpen,
   RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
+  Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import {
+  cleanBlueprintText,
+  extractSectionCopy,
+  splitBlueprintSections,
+} from '../../shared/blueprint'
 import { formatWib } from '../../shared/format'
 import type { MuseSentJob, VideoSummary } from '../../shared/mwApi'
 import { CopyButton } from '../components/CopyButton'
@@ -49,6 +57,8 @@ type EffectiveState = {
  * One thread per original job. A revision's blueprint overwrites its
  * parent's display (the user's call: "ditindak aja"); a revision in
  * flight shows the parent's blueprint with a "sedang merevisi" banner.
+ * Continuations never touch the parent's blueprint — they are listed
+ * under it as the next videos' material.
  */
 function effectiveState(parent: MuseSentJob, all: MuseSentJob[]): EffectiveState {
   const revisions = all
@@ -120,7 +130,7 @@ function statusBadge(status: EffectiveState['status'], timedOut: boolean): {
     case 'done':
       return { label: 'Selesai', className: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' }
     case 'working':
-      return { label: 'Muse bekerja', className: 'bg-violet-500/10 text-violet-700 dark:text-violet-300' }
+      return { label: 'Muse bekerja', className: 'bg-cyan-400/10 text-cyan-700 dark:text-cyan-300' }
     case 'failed':
       return { label: 'Gagal', className: 'bg-red-500/10 text-red-700 dark:text-red-300' }
     default:
@@ -152,6 +162,17 @@ export function MuseResultsPage() {
   const [resendError, setResendError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
+  // Phase 16: delete (two-step confirm), lock, continuations.
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmingUnlock, setConfirmingUnlock] = useState(false)
+  const [lockBusy, setLockBusy] = useState(false)
+  const [lockError, setLockError] = useState<string | null>(null)
+  const [continuationNote, setContinuationNote] = useState('')
+  const [continuationSending, setContinuationSending] = useState(false)
+  const [continuationError, setContinuationError] = useState<string | null>(null)
+  const [confirmingContinuationDelete, setConfirmingContinuationDelete] = useState<string | null>(null)
 
   // Ticking clock for "x mnt lalu" labels and the 5-minute timeout.
   useEffect(() => {
@@ -181,6 +202,21 @@ export function MuseResultsPage() {
         .filter((j) => j.kind === 'revision' && j.parentJobId === selected.jobId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     : []
+  const continuations = selected
+    ? jobs
+        .filter((j) => j.kind === 'continuation' && j.parentJobId === selected.jobId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    : []
+  // Phase 16: the displayed blueprint is cleaned (no "— dari video.xxx"
+  // fragments) and split into sections, each with its own copy button.
+  const blueprintText = eff?.blueprint ?? null
+  const sections = useMemo(
+    () =>
+      blueprintText
+        ? splitBlueprintSections(cleanBlueprintText(blueprintText))
+        : [],
+    [blueprintText],
+  )
 
   const refresh = async () => {
     setRefreshing(true)
@@ -211,6 +247,71 @@ export function MuseResultsPage() {
       setRevisionError(err instanceof Error ? err.message : 'Send failed.')
     } finally {
       setRevisionSending(false)
+    }
+  }
+
+  const sendContinuation = async () => {
+    if (!selected || !continuationNote.trim() || continuationSending) return
+    setContinuationSending(true)
+    setContinuationError(null)
+    try {
+      const res = await mw().museSendContinuation(selected.jobId, continuationNote.trim())
+      if (!res.ok) {
+        setContinuationError(res.error ?? 'Send failed.')
+        return
+      }
+      setContinuationNote('')
+      setMuseJobs(await mw().museListJobs())
+    } catch (err) {
+      setContinuationError(err instanceof Error ? err.message : 'Send failed.')
+    } finally {
+      setContinuationSending(false)
+    }
+  }
+
+  const deleteJob = async (jobId: string) => {
+    if (deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      const ok = await mw().museDeleteJob(jobId)
+      if (!ok) {
+        setDeleteError('Kiriman tidak ditemukan — mungkin sudah terhapus.')
+        return
+      }
+      setConfirmingDelete(null)
+      setConfirmingContinuationDelete(null)
+      if (jobId === selected?.jobId) setSelectedId(null)
+      setMuseJobs(await mw().museListJobs())
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Delete failed.')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const toggleLock = async () => {
+    if (!selected || lockBusy || !eff?.blueprint) return
+    // Unlocking asks first — a locked blueprint is a promise the user made
+    // to themselves; reopening it should be deliberate.
+    if (selected.locked && !confirmingUnlock) {
+      setConfirmingUnlock(true)
+      return
+    }
+    setLockBusy(true)
+    setLockError(null)
+    try {
+      const ok = await mw().museSetLocked(selected.jobId, !selected.locked)
+      if (!ok) {
+        setLockError('Blueprint tidak bisa dikunci.')
+        return
+      }
+      setConfirmingUnlock(false)
+      setMuseJobs(await mw().museListJobs())
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Lock failed.')
+    } finally {
+      setLockBusy(false)
     }
   }
 
@@ -259,7 +360,7 @@ export function MuseResultsPage() {
       ) : (
         <div className="mt-5 flex flex-col gap-4 lg:flex-row">
           {/* Thread list */}
-          <div className="w-full shrink-0 lg:w-80">
+          <div className="w-full shrink-0 lg:w-72">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
                 Kiriman ({parents.length})
@@ -268,7 +369,7 @@ export function MuseResultsPage() {
                 type="button"
                 onClick={() => void refresh()}
                 disabled={refreshing}
-                className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 hover:underline disabled:opacity-50 dark:text-violet-400"
+                className="inline-flex items-center gap-1 text-xs font-medium text-cyan-600 hover:underline disabled:opacity-50 dark:text-cyan-300"
               >
                 <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
                 {refreshing ? 'Mengecek…' : 'Cek sekarang'}
@@ -287,37 +388,101 @@ export function MuseResultsPage() {
                   now - new Date(e.activeSince).getTime() > POLL_TIMEOUT_MS
                 const b = statusBadge(e.status, to)
                 const active = selected?.jobId === job.jobId
+                const revCount = jobs.filter(
+                  (j) => j.kind === 'revision' && j.parentJobId === job.jobId,
+                ).length
+                const contCount = jobs.filter(
+                  (j) => j.kind === 'continuation' && j.parentJobId === job.jobId,
+                ).length
                 return (
-                  <button
+                  <div
                     key={job.jobId}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedId(job.jobId)}
-                    className={`rounded-xl border p-3 text-left transition-colors ${
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') setSelectedId(job.jobId)
+                    }}
+                    className={`group relative cursor-pointer rounded-xl border p-3 text-left transition-colors ${
                       active
-                        ? 'border-violet-500/50 bg-violet-500/10 dark:border-violet-400/50'
+                        ? 'border-cyan-400/50 bg-cyan-400/10 dark:border-cyan-400/50'
                         : 'border-zinc-200 bg-white hover:border-zinc-300 dark:border-edge dark:bg-panel dark:hover:border-zinc-600'
                     }`}
                   >
-                    <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">
+                    <span className="block truncate pr-6 text-sm font-medium text-zinc-900 dark:text-zinc-50">
                       {job.title ?? job.videoId}
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-zinc-500 dark:text-zinc-400">
                       {job.channelTitle ?? 'Unknown channel'} · {elapsedLabel(job.createdAt, now)}
                     </span>
-                    <span className="mt-2 flex items-center gap-2">
+                    <span className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${b.className}`}>
                         {b.label}
                       </span>
+                      {job.locked ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300">
+                          <Lock className="h-3 w-3" />
+                          Terkunci
+                        </span>
+                      ) : null}
                       {e.revising ? (
-                        <span className="text-[11px] text-violet-600 dark:text-violet-300">
+                        <span className="text-[11px] text-cyan-600 dark:text-cyan-300">
                           sedang direvisi…
                         </span>
                       ) : null}
+                      {revCount > 0 || contCount > 0 ? (
+                        <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                          {[
+                            revCount > 0 ? `${revCount} revisi` : null,
+                            contCount > 0 ? `${contCount} lanjutan` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      ) : null}
                     </span>
-                  </button>
+                    {confirmingDelete === job.jobId ? (
+                      <span className="mt-2 flex items-center gap-2" onClick={(ev) => ev.stopPropagation()}>
+                        <span className="text-xs text-red-600 dark:text-red-400">
+                          Hapus thread ini? Revisi & lanjutan ikut terhapus.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void deleteJob(job.jobId)}
+                          disabled={deleting}
+                          className="shrink-0 rounded-md bg-red-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                        >
+                          Ya, hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(null)}
+                          className="shrink-0 rounded-md border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300"
+                        >
+                          Batal
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        title="Hapus kiriman ini"
+                        aria-label={`Hapus ${job.title ?? job.videoId}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setConfirmingDelete(job.jobId)
+                        }}
+                        className="absolute right-2 top-2 rounded-md p-1.5 text-zinc-400 opacity-0 transition-opacity hover:bg-red-500/10 hover:text-red-500 focus:opacity-100 group-hover:opacity-100 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 )
               })}
             </div>
+            {deleteError ? (
+              <p className="mt-2 text-xs text-red-600 dark:text-red-400">{deleteError}</p>
+            ) : null}
           </div>
 
           {/* Detail */}
@@ -329,7 +494,7 @@ export function MuseResultsPage() {
                     href={`https://youtu.be/${selected.videoId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-base font-semibold text-zinc-900 hover:text-violet-600 dark:text-zinc-50 dark:hover:text-violet-400"
+                    className="text-base font-semibold text-zinc-900 hover:text-cyan-600 dark:text-zinc-50 dark:hover:text-cyan-300"
                   >
                     {selected.title ?? selected.videoId}
                   </a>
@@ -355,16 +520,16 @@ export function MuseResultsPage() {
                           <span
                             className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
                               done
-                                ? 'bg-violet-600 text-white'
+                                ? 'bg-cyan-600 text-white'
                                 : 'border border-zinc-300 bg-white text-zinc-400 dark:border-zinc-600 dark:bg-panel dark:text-zinc-500'
-                            } ${current ? 'animate-pulse ring-4 ring-violet-500/20' : ''}`}
+                            } ${current ? 'animate-pulse ring-4 ring-cyan-400/20' : ''}`}
                           >
                             {done ? '✓' : idx + 1}
                           </span>
                           <span
                             className={`whitespace-nowrap text-[11px] ${
                               current
-                                ? 'font-semibold text-violet-700 dark:text-violet-300'
+                                ? 'font-semibold text-cyan-700 dark:text-cyan-300'
                                 : 'text-zinc-400 dark:text-zinc-500'
                             }`}
                           >
@@ -374,7 +539,7 @@ export function MuseResultsPage() {
                         {idx < STAGES.length - 1 ? (
                           <div
                             className={`mx-1 mb-4 h-0.5 flex-1 rounded ${
-                              stage > idx ? 'bg-violet-600' : 'bg-zinc-200 dark:bg-zinc-700'
+                              stage > idx ? 'bg-cyan-600' : 'bg-zinc-200 dark:bg-zinc-700'
                             }`}
                           />
                         ) : null}
@@ -400,11 +565,18 @@ export function MuseResultsPage() {
               {/* Blueprint / waiting / error */}
               {eff.blueprint ? (
                 <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-edge dark:bg-panel2">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+                  {/* Sticky action bar: copy / download / lock / delete */}
+                  <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-2 dark:border-edge dark:bg-panel2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
                       Blueprint{eff.revisionNote ? ' (hasil revisi)' : ''}
+                      {selected.locked ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/10 px-2 py-0.5 normal-case tracking-normal text-[11px] font-medium text-cyan-700 dark:text-cyan-300">
+                          <Lock className="h-3 w-3" />
+                          Terkunci
+                        </span>
+                      ) : null}
                     </span>
-                    <span className="flex items-center gap-1">
+                    <span className="flex flex-wrap items-center gap-1">
                       <CopyButton text={eff.blueprint} label="Copy blueprint" />
                       <button
                         type="button"
@@ -419,9 +591,98 @@ export function MuseResultsPage() {
                         <Download className="h-3.5 w-3.5" />
                         .md
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleLock()}
+                        disabled={!eff.blueprint || lockBusy}
+                        title={
+                          selected.locked
+                            ? 'Buka kunci untuk revisi lagi'
+                            : 'Kunci blueprint — revisi ditutup, lanjutan dibuka'
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-white disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-panel"
+                      >
+                        {selected.locked ? (
+                          <LockOpen className="h-3.5 w-3.5" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5" />
+                        )}
+                        {selected.locked ? 'Buka kunci' : 'Kunci'}
+                      </button>
+                      {confirmingDelete === selected.jobId ? (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="text-xs text-red-600 dark:text-red-400">Yakin hapus?</span>
+                          <button
+                            type="button"
+                            onClick={() => void deleteJob(selected.jobId)}
+                            disabled={deleting}
+                            className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+                          >
+                            Ya, hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingDelete(null)}
+                            className="rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300"
+                          >
+                            Batal
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(selected.jobId)}
+                          title="Hapus kiriman ini (revisi & lanjutan ikut terhapus)"
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-red-500/10 hover:text-red-600 dark:border-zinc-700 dark:text-zinc-300 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Hapus
+                        </button>
+                      )}
                     </span>
                   </div>
-                  <MarkdownView text={eff.blueprint} />
+                  {confirmingUnlock ? (
+                    <p className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                      <span>
+                        Buka kunci? Blueprint bisa direvisi lagi — lanjutan yang sudah ada tetap tersimpan.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleLock()}
+                        disabled={lockBusy}
+                        className="rounded-md bg-amber-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                      >
+                        Ya, buka kunci
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingUnlock(false)}
+                        className="rounded-md border border-amber-500/40 px-2 py-1 text-[11px] font-medium"
+                      >
+                        Batal
+                      </button>
+                    </p>
+                  ) : null}
+                  {lockError ? (
+                    <p className="mb-2 text-xs text-red-600 dark:text-red-400">{lockError}</p>
+                  ) : null}
+                  {sections.map((section, idx) => {
+                    const copy =
+                      section.title === '' ? null : extractSectionCopy(section.title, section.body)
+                    return (
+                      <div key={`${section.title}-${idx}`} className={idx === 0 ? '' : 'mt-4'}>
+                        {section.title !== '' ? (
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                              {section.title}
+                            </h3>
+                            {copy ? <CopyButton text={copy.text} label={copy.label} /> : null}
+                          </div>
+                        ) : null}
+                        <MarkdownView text={section.body} />
+                      </div>
+                    )
+                  })}
                 </div>
               ) : eff.status === 'failed' ? (
                 <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-700 dark:text-red-300">
@@ -429,7 +690,7 @@ export function MuseResultsPage() {
                   <span>{eff.error ?? 'Muse gagal membangun blueprint.'}</span>
                 </div>
               ) : (
-                <div className="mt-4 flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2.5 text-sm text-violet-700 dark:text-violet-300">
+                <div className="mt-4 flex items-center gap-2 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2.5 text-sm text-cyan-700 dark:text-cyan-300">
                   <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   <span>
                     {eff.revising
@@ -446,7 +707,7 @@ export function MuseResultsPage() {
                     type="button"
                     onClick={() => void resend()}
                     disabled={resending}
-                    className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-cyan-500 disabled:opacity-50"
                   >
                     {resending ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -461,59 +722,187 @@ export function MuseResultsPage() {
                 </div>
               ) : null}
 
-              {/* Revision box */}
+              {/* Continuations (locked blueprints) */}
+              {continuations.length > 0 ? (
+                <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-edge">
+                  <span className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+                    Lanjutan ({continuations.length})
+                  </span>
+                  <div className="mt-2 flex flex-col gap-2">
+                    {continuations.map((c, i) => (
+                      <div
+                        key={c.jobId}
+                        className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-edge dark:bg-panel2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-sm font-medium text-zinc-900 dark:text-zinc-50">
+                              Video ke-{i + 2}
+                            </span>
+                            <span className="ml-2 rounded-full bg-zinc-500/10 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                              {c.status === 'done'
+                                ? 'Selesai'
+                                : c.status === 'failed'
+                                  ? 'Gagal'
+                                  : c.status === 'working'
+                                    ? 'Muse bekerja'
+                                    : 'Menunggu Muse'}
+                            </span>
+                            {c.revisionNote ? (
+                              <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                                “{c.revisionNote}” · {elapsedLabel(c.createdAt, now)}
+                              </p>
+                            ) : null}
+                          </div>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <CopyButton text={c.blueprint} label="Salin" />
+                            {confirmingContinuationDelete === c.jobId ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void deleteJob(c.jobId)}
+                                  disabled={deleting}
+                                  className="rounded-md bg-red-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                                >
+                                  Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmingContinuationDelete(null)}
+                                  className="rounded-md border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300"
+                                >
+                                  Batal
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Hapus lanjutan ini"
+                                onClick={() => setConfirmingContinuationDelete(c.jobId)}
+                                className="rounded-md p-1.5 text-zinc-400 hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        {c.blueprint ? (
+                          <div className="mt-2">
+                            <MarkdownView text={cleanBlueprintText(c.blueprint)} />
+                          </div>
+                        ) : c.error ? (
+                          <p className="mt-2 text-xs text-red-600 dark:text-red-400">{c.error}</p>
+                        ) : (
+                          <p className="mt-2 flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Muse sedang menyiapkan materi video berikutnya…
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Revision box (unlocked) / continuation box (locked) */}
               {eff.blueprint && !timedOut ? (
                 <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-edge">
-                  <label
-                    htmlFor="muse-revision-note"
-                    className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500"
-                  >
-                    Revisi / lanjutin
-                  </label>
-                  {eff.revising ? (
-                    <p className="mt-2 flex items-center gap-2 text-sm text-violet-700 dark:text-violet-300">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Muse sedang merevisi: “{eff.revisionNote}”
-                    </p>
-                  ) : (
+                  {selected.locked ? (
                     <>
+                      <label
+                        htmlFor="muse-continuation-note"
+                        className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500"
+                      >
+                        Lanjutan — video berikutnya
+                      </label>
+                      <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                        Blueprint terkunci — Muse hanya memakai blueprint ini (bukan blueprint
+                        lain) untuk menyiapkan materi video selanjutnya.
+                      </p>
                       <textarea
-                        id="muse-revision-note"
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
+                        id="muse-continuation-note"
+                        value={continuationNote}
+                        onChange={(e) => setContinuationNote(e.target.value)}
                         rows={3}
-                        placeholder="Contoh: ganti nama channelnya, yang pertama terlalu generic…"
-                        className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none dark:border-zinc-700 dark:bg-panel2 dark:text-zinc-50"
+                        placeholder="Contoh: buatin judul + deskripsi + tag buat video ke-2…"
+                        className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-cyan-400 focus:outline-none dark:border-zinc-700 dark:bg-panel2 dark:text-zinc-50"
                       />
                       <div className="mt-2 flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => void sendRevision()}
-                          disabled={!note.trim() || revisionSending}
-                          className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
+                          onClick={() => void sendContinuation()}
+                          disabled={!continuationNote.trim() || continuationSending}
+                          className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-cyan-500 disabled:opacity-50"
                         >
-                          {revisionSending ? (
+                          {continuationSending ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
                             <Send className="h-4 w-4" />
                           )}
-                          {revisionSending ? 'Mengirim…' : 'Kirim revisi'}
+                          {continuationSending ? 'Mengirim…' : 'Kirim lanjutan'}
                         </button>
                         <span className="text-xs text-zinc-400 dark:text-zinc-500">
-                          Blueprint baru menimpa yang lama.
+                          Hasilnya muncul di bawah blueprint ini.
                         </span>
                       </div>
-                      {revisionError ? (
-                        <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">{revisionError}</p>
+                      {continuationError ? (
+                        <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">{continuationError}</p>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <label
+                        htmlFor="muse-revision-note"
+                        className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500"
+                      >
+                        Revisi
+                      </label>
+                      {eff.revising ? (
+                        <p className="mt-2 flex items-center gap-2 text-sm text-cyan-700 dark:text-cyan-300">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Muse sedang merevisi: “{eff.revisionNote}”
+                        </p>
+                      ) : (
+                        <>
+                          <textarea
+                            id="muse-revision-note"
+                            value={note}
+                            onChange={(e) => setNote(e.target.value)}
+                            rows={3}
+                            placeholder="Contoh: ganti nama channelnya, yang pertama terlalu generic…"
+                            className="mt-2 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-cyan-400 focus:outline-none dark:border-zinc-700 dark:bg-panel2 dark:text-zinc-50"
+                          />
+                          <div className="mt-2 flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => void sendRevision()}
+                              disabled={!note.trim() || revisionSending}
+                              className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-cyan-500 disabled:opacity-50"
+                            >
+                              {revisionSending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Send className="h-4 w-4" />
+                              )}
+                              {revisionSending ? 'Mengirim…' : 'Kirim revisi'}
+                            </button>
+                            <span className="text-xs text-zinc-400 dark:text-zinc-500">
+                              Blueprint baru menimpa yang lama. Kunci blueprint kalau sudah final.
+                            </span>
+                          </div>
+                          {revisionError ? (
+                            <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">{revisionError}</p>
+                          ) : null}
+                        </>
+                      )}
+                      {eff.revisionFailed ? (
+                        <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+                          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          Revisi terakhir gagal{eff.error ? `: ${eff.error}` : ''} — kirim lagi di atas.
+                        </p>
                       ) : null}
                     </>
                   )}
-                  {eff.revisionFailed ? (
-                    <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
-                      <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      Revisi terakhir gagal{eff.error ? `: ${eff.error}` : ''} — kirim lagi di atas.
-                    </p>
-                  ) : null}
                   {revisions.length > 0 ? (
                     <div className="mt-3">
                       <span className="text-xs font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">

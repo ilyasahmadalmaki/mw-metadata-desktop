@@ -17,6 +17,7 @@ export function ModuleShell({ title, description, actions, children }: ModuleShe
         </div>
         {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
       </div>
+      <div className="mb-6 h-px bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-transparent opacity-60" />
       {children}
     </div>
   )

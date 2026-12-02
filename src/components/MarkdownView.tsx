@@ -17,15 +17,17 @@ export function MarkdownView({ text }: { text: string }) {
         .md-view ul { list-style-type: disc; }
         .md-view ol { list-style-type: decimal; }
         .md-view li { margin: 0.25rem 0; }
-        .md-view li::marker { color: #8b5cf6; }
+        .md-view li::marker { color: #22d3ee; }
         .md-view strong { font-weight: 700; color: #18181b; }
         .dark .md-view strong { color: #fafafa; }
-        .md-view code { font-family: ui-monospace, monospace; font-size: 0.8rem; background: rgba(139, 92, 246, 0.12); border-radius: 0.375rem; padding: 0.1rem 0.35rem; }
-        .md-view a { color: #7c3aed; text-decoration: none; overflow-wrap: anywhere; }
+        .md-view code { font-family: ui-monospace, monospace; font-size: 0.8rem; background: rgba(34, 211, 238, 0.12); border-radius: 0.375rem; padding: 0.1rem 0.35rem; }
+        .md-view a { color: #0891b2; text-decoration: none; overflow-wrap: anywhere; }
         .md-view a:hover { text-decoration: underline; }
-        .dark .md-view a { color: #a78bfa; }
+        .dark .md-view a { color: #67e8f9; }
         .md-view hr { border: none; border-top: 1px solid #e4e4e7; margin: 1rem 0; }
         .dark .md-view hr { border-top-color: #26262e; }
+        .md-view blockquote { margin: 0.75rem 0; padding: 0.75rem 1rem; border-left: 3px solid #22d3ee; border-radius: 0 0.5rem 0.5rem 0; background: rgba(34, 211, 238, 0.07); color: #3f3f46; }
+        .dark .md-view blockquote { background: rgba(34, 211, 238, 0.08); color: #d4d4d8; }
       `}</style>
       <div dangerouslySetInnerHTML={{ __html: html }} />
     </div>

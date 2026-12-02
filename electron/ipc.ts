@@ -31,6 +31,7 @@ import { clearHistory, deleteHistory, historyStats, listHistory, recordHistory }
 import {
   deleteDnaReport,
   deleteDnaSnapshot,
+  deleteMuseJobThread,
   getDnaChannelLimit,
   getDnaReport,
   getDnaSnapshot,
@@ -42,11 +43,12 @@ import {
   listMuseJobs,
   listPendingMuseJobs,
   recordMuseJob,
+  setMuseJobLocked,
   updateMuseJobResult,
 } from './engine/history.js'
 import { determineInput } from './engine/input.js'
 import { lookupSingle, runBulk, runSearch } from './engine/services.js'
-import { buildMuseJob, buildMuseRevisionJob, fetchMuseResult, sendMuseJob } from './engine/museSend.js'
+import { buildMuseContinuationJob, buildMuseJob, buildMuseRevisionJob, fetchMuseResult, sendMuseJob } from './engine/museSend.js'
 import { compareDnaSnapshots, getDnaSnapshotProfile, takeDnaSnapshot } from './engine/snapshots.js'
 import { callApi } from './engine/youtubeApi.js'
 import type {
@@ -627,6 +629,7 @@ export function registerIpc(win: BrowserWindow): void {
           status: result.worker === 'sent' ? 'pending' : 'failed',
           blueprint: null,
           error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
+          locked: false,
           createdAt: now,
           updatedAt: now,
         })
@@ -701,6 +704,76 @@ export function registerIpc(win: BrowserWindow): void {
           status: result.worker === 'sent' ? 'pending' : 'failed',
           blueprint: null,
           error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
+          locked: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+      } catch {
+        // See mw:muse-send: the local record never breaks the send result.
+      }
+      return result
+    },
+  )
+
+  ipcMain.handle('mw:muse-delete-job', async (_event, jobId: string): Promise<boolean> => {
+    return deleteMuseJobThread(jobId)
+  })
+
+  ipcMain.handle(
+    'mw:muse-set-locked',
+    async (_event, jobId: string, locked: boolean): Promise<boolean> => {
+      return setMuseJobLocked(jobId, locked)
+    },
+  )
+
+  ipcMain.handle(
+    'mw:muse-send-continuation',
+    async (_event, parentJobId: string, note: string): Promise<MuseSendResult> => {
+      const parent = await getMuseJob(parentJobId)
+      if (!parent || parent.kind !== 'job') {
+        return {
+          ok: false,
+          jobId: '',
+          worker: 'failed',
+          telegram: 'skipped',
+          error: 'The original job was not found — it may have been sent before this version.',
+        }
+      }
+      if (!parent.locked) {
+        return {
+          ok: false,
+          jobId: '',
+          worker: 'failed',
+          telegram: 'skipped',
+          error: 'Lock the blueprint first — continuations only run on a locked blueprint.',
+        }
+      }
+      const settings = await loadSettings()
+      const now = new Date().toISOString()
+      const job = buildMuseContinuationJob(parent, note.trim(), {
+        appVersion: app.getVersion(),
+        resultToken: randomUUID(),
+      })
+      const result = await sendMuseJob(job, {
+        botToken: settings.museTelegramBotToken?.trim() ?? '',
+        chatId: settings.museTelegramChatId?.trim() ?? '',
+        workerUrl: settings.museBellWorkerUrl?.trim() ?? '',
+        bellKey: settings.museBellKey?.trim() ?? '',
+      })
+      try {
+        await recordMuseJob({
+          jobId: job.jobId,
+          videoId: parent.videoId,
+          title: parent.title,
+          channelTitle: parent.channelTitle,
+          source: 'muse-results',
+          kind: 'continuation',
+          parentJobId: parent.jobId,
+          revisionNote: note.trim(),
+          status: result.worker === 'sent' ? 'pending' : 'failed',
+          blueprint: null,
+          error: result.worker === 'sent' ? null : (result.error ?? 'Send failed.'),
+          locked: false,
           createdAt: now,
           updatedAt: now,
         })

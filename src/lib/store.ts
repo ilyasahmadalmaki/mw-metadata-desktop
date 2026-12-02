@@ -16,6 +16,8 @@ interface AppState {
   dnaChannelId: string | null
   /** "Kirim ke Muse" sent jobs + revisions (Phase 15), newest first. */
   museJobs: MuseSentJob[]
+  /** Command palette (Ctrl+K, Phase 16): jump between modules. */
+  paletteOpen: boolean
   setPage: (page: ModuleId) => void
   setTheme: (theme: ThemeMode) => void
   setServiceStatus: (status: ServiceStatus) => void
@@ -26,6 +28,7 @@ interface AppState {
   setLookupPrefill: (prefill: { target: ModuleId; input: string } | null) => void
   setDnaChannelId: (channelId: string | null) => void
   setMuseJobs: (jobs: MuseSentJob[]) => void
+  setPaletteOpen: (open: boolean) => void
 }
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -44,6 +47,7 @@ export const useAppStore = create<AppState>()((set) => ({
   lookupPrefill: null,
   dnaChannelId: null,
   museJobs: [],
+  paletteOpen: false,
   setPage: (page) => set({ page }),
   setTheme: (theme) => set({ theme }),
   setServiceStatus: (serviceStatus) => set({ serviceStatus }),
@@ -54,4 +58,5 @@ export const useAppStore = create<AppState>()((set) => ({
   setLookupPrefill: (lookupPrefill) => set({ lookupPrefill }),
   setDnaChannelId: (dnaChannelId) => set({ dnaChannelId }),
   setMuseJobs: (museJobs) => set({ museJobs }),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
 }))

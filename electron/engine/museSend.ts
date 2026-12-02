@@ -165,6 +165,44 @@ export function buildMuseRevisionJob(
 const RESULT_TIMEOUT_MS = 8000
 
 /**
+ * Build a continuation job (Phase 16): a follow-up for the NEXT video,
+ * sent only for a LOCKED blueprint. Same minimal video block as a
+ * revision; the note is the user's request (e.g. "buatin judul +
+ * deskripsi + tag buat video ke-2"). Muse reads ONLY the parent job +
+ * its locked blueprint from the bell — other blueprints are never in
+ * scope — and writes the continuation back under this job's own jobId.
+ * The app lists it under its parent.
+ */
+export function buildMuseContinuationJob(
+  parent: { jobId: string; videoId: string; title: string | null; channelTitle: string | null },
+  note: string,
+  options: { appVersion: string; now?: Date; resultToken?: string },
+): MuseJob {
+  const now = options.now ?? new Date()
+  const stamp = now
+    .toISOString()
+    .replace(/[-:T.Z]/g, '')
+    .slice(0, 14) // yyyymmddHHMMSS (UTC)
+  return {
+    jobId: `muse-${parent.videoId}-${stamp}`,
+    app: 'bringas-metadata',
+    appVersion: options.appVersion,
+    createdAt: now.toISOString(),
+    source: 'muse-results',
+    resultToken: options.resultToken ?? randomUUID(),
+    kind: 'continuation',
+    parentJobId: parent.jobId,
+    continuationNote: note,
+    video: {
+      videoId: parent.videoId,
+      url: `https://youtu.be/${parent.videoId}`,
+      ...(parent.title ? { title: parent.title } : {}),
+      ...(parent.channelTitle ? { channelTitle: parent.channelTitle } : {}),
+    },
+  }
+}
+
+/**
  * Fetch one job's result from the bell (Phase 15). Returns null when Muse
  * has not written a result yet (HTTP 404). Throws on any other HTTP error
  * or network failure — the poller treats a throw as "try again next

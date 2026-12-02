@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url'
 import {
   DownloaderError,
   formatSeconds,
+  isCancelledClose,
   parseDownloadProgressLine,
   toDownloaderInfo,
   toSearchEntry,
@@ -368,6 +369,41 @@ export async function searchVideos(
 /* ---------------- downloads ---------------- */
 
 const activeJobs = new Map<string, ChildProcess>()
+/** Job ids the user cancelled (Phase 16). The flag — not the OS signal —
+ * decides whether a child's exit counts as a cancel: on Windows Node
+ * never reports the SIGTERM/SIGKILL signal name (close gets signal
+ * null), so without the flag a cancel was misread as a failure — or,
+ * when the signal path missed entirely, as nothing at all. */
+const cancelledJobs = new Set<string>()
+
+/**
+ * Kill a download's process tree. Windows has no POSIX signals, and
+ * `child.kill('SIGTERM')` only terminates yt-dlp itself — a child
+ * ffmpeg (merging) can survive it and keep writing. `taskkill /T /F`
+ * kills the whole tree; the plain kill stays as a fallback when
+ * taskkill itself fails (e.g. the process is already gone).
+ */
+function killProcessTree(child: ChildProcess): void {
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    try {
+      spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+    } catch {
+      // Fall through to the plain kill below.
+    }
+  }
+  try {
+    child.kill('SIGTERM')
+  } catch {
+    // Already gone.
+  }
+  setTimeout(() => {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }, 2000).unref()
+}
 
 async function removePartFiles(downloadsDir: string, videoId: string): Promise<void> {
   try {
@@ -526,7 +562,11 @@ export async function startDownload(params: StartDownloadParams): Promise<string
     })
     child.on('close', (code, signalName) => {
       if (settled) return
-      if (signalName === 'SIGTERM' || signalName === 'SIGKILL') {
+      // Phase 16: the cancel flag decides first. On Windows the close
+      // event reports signal null (no POSIX signals), so checking the
+      // signal name alone could never recognise a cancel there.
+      if (isCancelledClose(cancelledJobs.has(jobId), signalName)) {
+        cancelledJobs.delete(jobId)
         const videoId = url.trim().match(/([A-Za-z0-9_-]{11})/)?.[1]
         if (videoId) void removePartFiles(bins.downloadsDir, videoId)
         finish(new DownloaderError('cancelled', 'Download cancelled.'), null)
@@ -549,18 +589,16 @@ export async function startDownload(params: StartDownloadParams): Promise<string
   })
 }
 
-/** Kill a running download job. Returns true when a job was running. */
+/**
+ * Kill a running download job. Returns true when a job was running.
+ * The renderer treats a false return as feedback ("already finished"),
+ * never as silence — a cancel click that finds no job must say so.
+ */
 export function cancelDownload(jobId: string): boolean {
   const child = activeJobs.get(jobId)
   if (!child) return false
   activeJobs.delete(jobId)
-  child.kill('SIGTERM')
-  setTimeout(() => {
-    try {
-      child.kill('SIGKILL')
-    } catch {
-      // Already gone.
-    }
-  }, 2000).unref()
+  cancelledJobs.add(jobId)
+  killProcessTree(child)
   return true
 }

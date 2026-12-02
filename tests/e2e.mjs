@@ -2,6 +2,11 @@
 // user actually sees (error states, cooldown messages, cancel, history
 // reopen, export, explorer pages). Run: npm run test:e2e
 // Expects the production build to exist (`npm run build` first).
+// Launch the app first, e.g.:
+//   MW_ALLOW_DEVTOOLS=1 npx electron . --no-sandbox --remote-debugging-port=9222
+// (Phase 16 locks DevTools in production builds; MW_ALLOW_DEVTOOLS=1 opts
+// the test launch back in so CDP can attach. Without it, verify the
+// /json endpoint answers before assuming the app is up.)
 import { writeFileSync } from 'node:fs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -261,6 +266,11 @@ if (before !== after) {
 console.log('nav downloader:', await clickBtn('Downloader'))
 await sleep(600)
 check('downloader page renders', await has('Video URL or ID'))
+// Phase 16 two-column layout: on a fresh page (no download started yet)
+// the right column shows its empty state. Checked HERE, before the
+// download below runs — after a failed download the page legitimately
+// shows that download's error/result instead.
+check('downloader shows the progress-column empty state', await has('Belum ada download'))
 await setField('#dl-url', 'https://youtu.be/dQw4w9WgXcQ')
 await clickBtn('Fetch info')
 check('downloader fetches video info', await waitFor('Never Gonna Give You Up', 60000))
@@ -380,6 +390,36 @@ check('hasil muse page renders its title', await has('Hasil Muse'))
 // No job is ever sent by this suite (settings are unconfigured), so the
 // list stays empty across runs — the empty state is the honest check.
 check('hasil muse shows the empty state', await has('Belum ada kiriman'))
+
+/* ---------- Phase 16: neon sidebar collapse + command palette + downloader layout ---------- */
+console.log('nav dashboard for sidebar:', await clickBtn('Dashboard'))
+await sleep(600)
+const sidebarWidth = async () => evalJs(`(document.querySelector('aside') || {}).offsetWidth`)
+check('sidebar starts expanded', (await sidebarWidth()) === 240)
+console.log('collapse sidebar:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.getAttribute('aria-label')==='Ciutkan sidebar'); if(!b) return 'no toggle'; b.click(); return 'ok' })()`))
+await sleep(500)
+check('sidebar collapses to icons', (await sidebarWidth()) === 64)
+console.log('expand sidebar:', await evalJs(`(() => { const b=[...document.querySelectorAll('button')].find(x=>x.getAttribute('aria-label')==='Bentangkan sidebar'); if(!b) return 'no toggle'; b.click(); return 'ok' })()`))
+await sleep(500)
+check('sidebar expands back', (await sidebarWidth()) === 240)
+console.log('open palette:', await evalJs(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); return !!document.querySelector('input[placeholder*="Lompat ke modul"]') })()`))
+await sleep(300)
+check(
+  'Ctrl+K opens the command palette',
+  (await evalJs(`!!document.querySelector('input[placeholder*="Lompat ke modul"]')`)) === true,
+)
+check('palette lists module descriptions', await has('Blueprints from Muse'))
+await evalJs(`(() => { const bg = document.querySelector('.fixed.inset-0'); if (bg) bg.click(); return 'closed' })()`)
+await sleep(300)
+check(
+  'palette closes on backdrop click',
+  (await evalJs(`!!document.querySelector('input[placeholder*="Lompat ke modul"]')`)) === false,
+)
+console.log('nav downloader:', await clickBtn('Downloader'))
+await sleep(600)
+// (The progress-column empty state is checked at the first Downloader
+// visit above, before any download runs — after the download section the
+// page shows that download's state instead.)
 
 /* ---------- Dashboard ---------- */
 console.log('nav dashboard:', await clickBtn('Dashboard'))

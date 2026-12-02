@@ -164,12 +164,14 @@ async function getDb(): Promise<Database> {
         );
         CREATE INDEX IF NOT EXISTS idx_dna_events_channel ON dna_evolution_events(channel_id, created_at DESC);
         -- "Kirim ke Muse" sent jobs (Phase 15). One row per send AND per
-        -- revision (kind distinguishes them; a revision points at its
+        -- follow-up (kind distinguishes them; a follow-up points at its
         -- parent via parent_job_id). The results page shows one thread per
         -- original job; a revision's blueprint overwrites its parent's
-        -- display. 'status' is the app-side rollup: 'pending' while the
-        -- bell holds no result yet, then the bell's status once Muse
-        -- writes one.
+        -- display, a continuation's result is listed under its parent.
+        -- 'status' is the app-side rollup: 'pending' while the bell holds
+        -- no result yet, then the bell's status once Muse writes one.
+        -- 'locked' (Phase 16): the user marked this thread's blueprint
+        -- final — revisions close, continuations open.
         CREATE TABLE IF NOT EXISTS muse_jobs (
           job_id TEXT PRIMARY KEY,
           video_id TEXT NOT NULL,
@@ -182,6 +184,7 @@ async function getDb(): Promise<Database> {
           status TEXT NOT NULL DEFAULT 'pending',
           blueprint TEXT,
           error TEXT,
+          locked INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
@@ -189,6 +192,14 @@ async function getDb(): Promise<Database> {
         CREATE INDEX IF NOT EXISTS idx_muse_jobs_parent ON muse_jobs(parent_job_id);
         CREATE INDEX IF NOT EXISTS idx_muse_jobs_status ON muse_jobs(status);
       `)
+      // Phase 16 migration: `locked` on muse_jobs. The CREATE TABLE
+      // above only applies to fresh DBs — existing DBs get the column
+      // here. PRAGMA first so the ALTER runs exactly once.
+      const cols = db.exec('PRAGMA table_info(muse_jobs)')
+      const hasLocked = rowsOf(cols).some((r) => String(r.name) === 'locked')
+      if (!hasLocked) {
+        db.run('ALTER TABLE muse_jobs ADD COLUMN locked INTEGER NOT NULL DEFAULT 0')
+      }
       await persist(db)
       return db
     })()
@@ -748,7 +759,7 @@ function rowToMuseJob(row: Record<string, unknown>): MuseSentJob {
     title: row.title === null ? null : String(row.title),
     channelTitle: row.channel_title === null ? null : String(row.channel_title),
     source: String(row.source) as MuseSentJob['source'],
-    kind: kind === 'revision' ? 'revision' : 'job',
+    kind: kind === 'revision' ? 'revision' : kind === 'continuation' ? 'continuation' : 'job',
     parentJobId: row.parent_job_id === null ? null : String(row.parent_job_id),
     revisionNote: row.revision_note === null ? null : String(row.revision_note),
     status:
@@ -757,13 +768,14 @@ function rowToMuseJob(row: Record<string, unknown>): MuseSentJob {
         : 'pending',
     blueprint: row.blueprint === null ? null : String(row.blueprint),
     error: row.error === null ? null : String(row.error),
+    locked: row.locked === 1 || row.locked === '1' || row.locked === true,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   }
 }
 
 /**
- * Record a send (or revision). INSERT OR REPLACE: a re-send with the same
+ * Record a send (or follow-up). INSERT OR REPLACE: a re-send with the same
  * jobId (same video, same second) resets the row to pending — the bell
  * holds the newest job under that id too.
  */
@@ -772,8 +784,8 @@ export async function recordMuseJob(job: MuseSentJob): Promise<void> {
   db.run(
     `INSERT OR REPLACE INTO muse_jobs
       (job_id, video_id, title, channel_title, source, kind, parent_job_id,
-       revision_note, status, blueprint, error, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       revision_note, status, blueprint, error, locked, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.jobId,
       job.videoId,
@@ -786,11 +798,46 @@ export async function recordMuseJob(job: MuseSentJob): Promise<void> {
       job.status,
       job.blueprint,
       job.error,
+      job.locked ? 1 : 0,
       job.createdAt,
       job.updatedAt,
     ],
   )
   await persist(db)
+}
+
+/**
+ * Delete one sent job (Phase 16). When the id is an original job, its
+ * whole thread goes with it (revisions + continuations); when it is a
+ * follow-up, only that row is deleted. Returns true when at least one
+ * row was deleted.
+ */
+export async function deleteMuseJobThread(jobId: string): Promise<boolean> {
+  const db = await getDb()
+  const before = db.exec('SELECT COUNT(*) AS n FROM muse_jobs WHERE job_id = ? OR parent_job_id = ?', [jobId, jobId])
+  const count = Number(rowsOf(before)[0]?.n ?? 0)
+  if (count === 0) return false
+  db.run('DELETE FROM muse_jobs WHERE job_id = ? OR parent_job_id = ?', [jobId, jobId])
+  await persist(db)
+  return true
+}
+
+/**
+ * Lock / unlock an original job's blueprint (Phase 16). Returns false
+ * when the id is not an original job ('job') — follow-ups cannot be
+ * locked on their own.
+ */
+export async function setMuseJobLocked(jobId: string, locked: boolean): Promise<boolean> {
+  const db = await getDb()
+  const res = db.exec("SELECT kind FROM muse_jobs WHERE job_id = ? AND kind = 'job'", [jobId])
+  if (rowsOf(res).length === 0) return false
+  db.run('UPDATE muse_jobs SET locked = ?, updated_at = ? WHERE job_id = ?', [
+    locked ? 1 : 0,
+    new Date().toISOString(),
+    jobId,
+  ])
+  await persist(db)
+  return true
 }
 
 export async function listMuseJobs(): Promise<MuseSentJob[]> {

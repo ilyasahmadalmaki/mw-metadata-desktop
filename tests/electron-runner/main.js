@@ -433,6 +433,56 @@ app.whenReady().then(async () => {
     eq((await history.getMuseJob(revision.jobId)).blueprint, '# Revised', 'working update keeps the blueprint')
   })
 
+  /* ---------------- "Kirim ke Muse" Phase 16: lock, continuation, delete ---------------- */
+  await test('muse jobs Phase 16: lock, continuation, thread delete', async () => {
+    const now = new Date().toISOString()
+    const parent = {
+      jobId: 'muse-xyz-20261202160000',
+      videoId: 'xyz',
+      title: 'Lock test',
+      channelTitle: 'Ch',
+      source: 'video-page',
+      kind: 'job',
+      parentJobId: null,
+      revisionNote: null,
+      status: 'done',
+      blueprint: '# B',
+      error: null,
+      locked: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await history.recordMuseJob(parent)
+    eq((await history.getMuseJob(parent.jobId)).locked, false, 'unlocked by default')
+    eq(await history.setMuseJobLocked(parent.jobId, true), true, 'lock succeeds')
+    eq((await history.getMuseJob(parent.jobId)).locked, true, 'locked stored')
+    eq(await history.setMuseJobLocked(parent.jobId, false), true, 'unlock succeeds')
+    eq((await history.getMuseJob(parent.jobId)).locked, false, 'unlocked stored')
+    // Follow-ups cannot be locked on their own.
+    const cont = {
+      ...parent,
+      jobId: 'muse-xyz-20261202160100',
+      kind: 'continuation',
+      parentJobId: parent.jobId,
+      revisionNote: 'video ke-2',
+      status: 'pending',
+      blueprint: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    await history.recordMuseJob(cont)
+    eq(await history.setMuseJobLocked(cont.jobId, true), false, 'a follow-up cannot be locked')
+    // Deleting one follow-up leaves the parent thread intact.
+    eq(await history.deleteMuseJobThread(cont.jobId), true, 'continuation deleted')
+    ok(await history.getMuseJob(parent.jobId), 'parent survives a follow-up delete')
+    // Thread delete removes the parent and its children.
+    await history.recordMuseJob(cont)
+    eq(await history.deleteMuseJobThread(parent.jobId), true, 'thread deleted')
+    eq(await history.getMuseJob(parent.jobId), null, 'parent gone')
+    eq(await history.getMuseJob(cont.jobId), null, 'child gone too')
+    eq(await history.deleteMuseJobThread('muse-nope-1'), false, 'unknown id deletes nothing')
+  })
+
   /* ---------------- Export / Import ---------------- */
   await test('exportData writes JSON + CSV + ZIP; importDataFile reads the ZIP back', async () => {
     const tmpDir = path.join(app.getPath('temp'), 'mw-test-export')

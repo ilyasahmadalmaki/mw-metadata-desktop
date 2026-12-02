@@ -119,6 +119,12 @@ const api: MwApi = {
     ipcRenderer.invoke('mw:muse-poll-results') as Promise<MuseSentJob[]>,
   museSendRevision: (parentJobId: string, note: string) =>
     ipcRenderer.invoke('mw:muse-send-revision', parentJobId, note) as Promise<MuseSendResult>,
+  museDeleteJob: (jobId: string) =>
+    ipcRenderer.invoke('mw:muse-delete-job', jobId) as Promise<boolean>,
+  museSetLocked: (jobId: string, locked: boolean) =>
+    ipcRenderer.invoke('mw:muse-set-locked', jobId, locked) as Promise<boolean>,
+  museSendContinuation: (parentJobId: string, note: string) =>
+    ipcRenderer.invoke('mw:muse-send-continuation', parentJobId, note) as Promise<MuseSendResult>,
   dnaTakeSnapshot: (jobId: string, channelInput: string, videoLimit: DnaVideoLimit) =>
     ipcRenderer.invoke(
       'mw:dna-take-snapshot',
